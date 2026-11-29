@@ -1,0 +1,75 @@
+"""WebSocket server the game connects to. Sends skeleton frames and punch events as JSON.
+
+The event fields follow the MultiPlay SDK design (player_id, action_name, confidence,
+intensity, timestamp_ms). "technique", "hand" and "lead" are extra fields for this game.
+"""
+
+import json
+import threading
+import time
+
+from websockets.exceptions import ConnectionClosed
+from websockets.sync.server import serve
+
+
+class EventServer:
+    def __init__(self, port=8765, host="127.0.0.1"):
+        self._clients = set()
+        self._lock = threading.Lock()
+        try:
+            self._server = serve(self._handler, host, port)
+        except OSError as error:
+            raise SystemExit(
+                f"Could not open port {port} ({error}).\n"
+                "Another tracker or fake_sender is probably still running. Close it and try again."
+            )
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def _handler(self, websocket):
+        with self._lock:
+            self._clients.add(websocket)
+        print("Game connected")
+        try:
+            for _ in websocket:
+                pass
+        except ConnectionClosed:
+            pass
+        finally:
+            with self._lock:
+                self._clients.discard(websocket)
+            print("Game disconnected")
+
+    @property
+    def connected(self):
+        return len(self._clients) > 0
+
+    def send(self, message):
+        text = json.dumps(message, separators=(",", ":"))
+        with self._lock:
+            clients = list(self._clients)
+        for client in clients:
+            try:
+                client.send(text)
+            except Exception:
+                with self._lock:
+                    self._clients.discard(client)
+
+    def strike(self, hand, technique, lead, intensity, confidence=1.0, player_id=0):
+        self.send({
+            "type": "event",
+            "player_id": player_id,
+            "action_name": "punching_jabbing",
+            "technique": technique,  # jab, cross, hook, uppercut, or punch if unclear
+            "hand": hand,  # left or right, the player's own
+            "lead": bool(lead),  # True if thrown with the front hand
+            "confidence": round(float(confidence), 2),
+            "intensity": round(float(intensity), 3),
+            "timestamp_ms": int(time.time() * 1000),
+        })
+
+    def pose(self, points, aspect=16 / 9, player_id=0):
+        """points: 33 items of [x, y, visibility], x and y from 0 to 1 in the mirrored picture."""
+        self.send({"type": "pose", "player_id": player_id, "aspect": round(float(aspect), 4), "points": points})
+
+    def close(self):
+        self._server.shutdown()

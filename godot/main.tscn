@@ -1,0 +1,35 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+[ext_resource type="Script" path="res://skeleton.gd" id="2_skel"]
+[ext_resource type="Script" path="res://bag.gd" id="3_bag"]
+[ext_resource type="Script" path="res://hud.gd" id="4_hud"]
+[ext_resource type="Script" path="res://trainer.gd" id="5_trainer"]
+[ext_resource type="Script" path="res://pad_drill.gd" id="6_drill"]
+[ext_resource type="Script" path="res://sfx.gd" id="7_sfx"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+
+[node name="Skeleton" type="Node2D" parent="."]
+position = Vector2(32, 72)
+script = ExtResource("2_skel")
+panel_size = Vector2(476, 604)
+
+[node name="Bag" type="Node2D" parent="."]
+position = Vector2(720, 76)
+script = ExtResource("3_bag")
+
+[node name="Trainer" type="Node2D" parent="."]
+visible = false
+position = Vector2(720, 370)
+script = ExtResource("5_trainer")
+
+[node name="PadDrill" type="Node" parent="."]
+script = ExtResource("6_drill")
+
+[node name="Sfx" type="Node" parent="."]
+script = ExtResource("7_sfx")
+
+[node name="Hud" type="Node2D" parent="."]
+script = ExtResource("4_hud")

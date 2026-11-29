@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Tracker session logs (one file per run, regenerated every time)
+tracker/logs/
+
+# Godot's import cache (rebuilt when the project is opened)
+godot/.godot/
+
+# Large optional body model. Get it with: python download_model.py heavy
+tracker/pose_landmarker_heavy.task
+
+# macOS
+.DS_Store
