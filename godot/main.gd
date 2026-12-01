@@ -1,12 +1,13 @@
 extends Node2D
-## The game rules. Drawing is done by the child nodes: Skeleton, Bag and Hud.
+## The game rules. Drawing is done by the child nodes: Skeleton, Bag, Trainer and Hud.
+## The screen is two halves: you on the left, the bag or the coach on the right.
 ##
 ## Four modes, changed with Tab:
-##   FREE BAG     no prompts and no timer. Every punch is named and counted. Use this to
+##   Free bag     no prompts and no timer. Every punch is named and counted. Use this to
 ##                check the tracker is naming your punches correctly.
-##   HANDS        the screen calls LEFT or RIGHT.
-##   TECHNIQUES   the screen calls JAB, CROSS, LEAD HOOK and so on.
-##   PADS         a trainer holds focus mitts, calls combinations and throws shots for you
+##   Hands        the screen calls Left or Right.
+##   Techniques   the screen calls Jab, Cross, Lead hook and so on.
+##   Pads         a coach holds focus mitts, calls combinations and throws shots for you
 ##                to slip. The rules for this mode are in pad_drill.gd.
 ##
 ## Keys: Space = start or reset, Tab = change mode, F = full screen on or off, Esc = quit.
@@ -17,14 +18,18 @@ extends Node2D
 enum Mode { FREE, HANDS, TECHNIQUES, PADS }
 enum State { READY, PLAYING, FINISHED }
 
-const MODE_NAMES := ["FREE BAG", "HANDS", "TECHNIQUES", "PADS"]
+const MODE_NAMES := ["Free bag", "Hands", "Techniques", "Pads"]
 const ROUND_SECONDS := 30.0
 const PADS_ROUND_SECONDS := 60.0
-const COMBO_GAP := 1.5  # in free mode, punches closer together than this build a combo
 const KEYBOARD_INTENSITY := 0.6
+const HURT_SECONDS := 0.3  # how long the red frame shows after a shot lands on you
+
+# The few colours the game uses. The other scripts repeat the ones they need.
+const BACKGROUND := Color(0.078, 0.078, 0.078)
+const DIVIDER := Color(0.2, 0.2, 0.2)
+const MUTED := Color(0.56, 0.56, 0.56)
 const LEFT_COLOUR := Color(1.0, 0.76, 0.28)
 const RIGHT_COLOUR := Color(0.33, 0.66, 1.0)
-const GOOD := Color(0.36, 0.86, 0.56)
 const BAD := Color(1.0, 0.42, 0.42)
 
 ## Key -> [technique, thrown with the lead hand?]. The keyboard assumes orthodox (left lead).
@@ -53,17 +58,25 @@ var combo := 0
 var best_combo := 0
 var total_punches := 0
 var reaction_times: Array[float] = []
-var tally := {"jab": 0, "cross": 0, "hook": 0, "uppercut": 0, "punch": 0}
-var history: Array[Dictionary] = []  # newest first: {"label", "colour", "intensity", "age"}
-var last_hit_time := -100.0
-var shake := 0.0
-var hurt := 0.0  # 1 when a shot has just landed on you, fades out; the HUD flashes red
+var hurt := 0.0  # 1 when a shot has just landed on you, back to 0 after HURT_SECONDS
+
+# A short line of text the HUD shows for a moment: the punch you just threw in free bag,
+# or "Wrong hand" and "Too slow" in the prompt modes.
+var message := ""
+var message_colour := MUTED
+var message_left := 0.0
+
+# One font for all the text. The other scripts read it from here so it is only made once.
+var font := SystemFont.new()
 
 @onready var bag: Node2D = $Bag
 @onready var trainer: Node2D = $Trainer
 @onready var drill: Node = $PadDrill
 @onready var sfx: Node = $Sfx
-@onready var hud: Node2D = $Hud
+
+
+func _init() -> void:
+	font.font_names = PackedStringArray(["Helvetica Neue", "Helvetica", "Arial"])
 
 
 func _ready() -> void:
@@ -82,18 +95,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	for item in history:
-		item["age"] += delta
-	# A short screen shake on each hit, fading out quickly.
-	shake = maxf(shake - delta * 5.0, 0.0)
-	hurt = maxf(hurt - delta * 2.5, 0.0)
-	position = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 5.0 * shake * shake
-
-	if mode == Mode.FREE:
-		if combo > 0 and _now() - last_hit_time > COMBO_GAP:
-			combo = 0
-		return
-	if state != State.PLAYING:
+	hurt = maxf(hurt - delta / HURT_SECONDS, 0.0)
+	message_left = maxf(message_left - delta, 0.0)
+	if mode == Mode.FREE or state != State.PLAYING:
 		return
 	round_left -= delta
 	if round_left <= 0.0:
@@ -106,7 +110,7 @@ func _process(delta: float) -> void:
 	if prompt_left <= 0.0:
 		missed += 1
 		combo = 0
-		hud.pop("Too slow", BAD)
+		_show_message("Too slow", BAD)
 		_next_prompt()
 
 
@@ -150,19 +154,25 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
-## "JAB", "CROSS", "LEAD HOOK", "REAR UPPERCUT", or "LEFT PUNCH" when the type is unclear.
+## "Jab", "Cross", "Lead hook", "Rear uppercut", or "Left punch" when the type is unclear.
 func punch_label(info: Dictionary) -> String:
 	var technique: String = info["technique"]
 	match technique:
 		"jab", "cross":
-			return technique.to_upper()
+			return technique.capitalize()
 		"hook", "uppercut":
-			return ("LEAD " if info["lead"] else "REAR ") + technique.to_upper()
-	return str(info["hand"]).to_upper() + " PUNCH"
+			return ("Lead " if info["lead"] else "Rear ") + technique
+	return str(info["hand"]).capitalize() + " punch"
 
 
 func hand_colour(hand: String) -> Color:
 	return LEFT_COLOUR if hand == "left" else RIGHT_COLOUR
+
+
+func _show_message(text: String, colour: Color, seconds := 0.8) -> void:
+	message = text
+	message_colour = colour
+	message_left = seconds
 
 
 func _on_strike(info: Dictionary) -> void:
@@ -170,25 +180,15 @@ func _on_strike(info: Dictionary) -> void:
 	var intensity := float(info["intensity"])
 	var label := punch_label(info)
 	total_punches += 1
-	tally[technique if tally.has(technique) else "punch"] += 1
-	shake = clampf(0.35 + 0.65 * intensity, 0.0, 1.0)
 	if mode != Mode.PADS:
 		bag.hit(info)
 		sfx.play("bag", lerpf(-8.0, 0.0, intensity), randf_range(0.9, 1.1))
-	history.push_front({"label": label, "colour": hand_colour(info["hand"]), "intensity": intensity, "age": 0.0})
-	if history.size() > 5:
-		history.pop_back()
 
 	if mode == Mode.FREE:
-		var points := _tier(intensity)
-		combo = combo + 1 if _now() - last_hit_time <= COMBO_GAP else 1
-		best_combo = maxi(best_combo, combo)
-		last_hit_time = _now()
-		score += points
-		hud.pop("+%d  %s" % [points, label], hand_colour(info["hand"]))
+		score += _tier(intensity)
+		_show_message(label, hand_colour(info["hand"]), 1.0)
 		print("FREE HIT: %s intensity=%.2f" % [label, intensity])
 		return
-	last_hit_time = _now()
 	if mode == Mode.PADS:
 		if state == State.PLAYING:
 			drill.on_strike(info)
@@ -206,21 +206,19 @@ func _on_strike(info: Dictionary) -> void:
 	else:
 		right_punch = technique == wanted["technique"] and info["lead"] == wanted["lead"]
 	if right_punch:
-		var points := _tier(intensity)
-		score += points
+		score += _tier(intensity)
 		correct += 1
 		combo += 1
 		best_combo = maxi(best_combo, combo)
 		reaction_times.append(_now() - prompt_started)
-		hud.pop("+%d" % points, GOOD)
 		_next_prompt()
 	elif mode == Mode.TECHNIQUES and technique == "punch":
 		# The tracker saw a punch but could not name it. Do not punish that.
-		hud.pop("Not clear, throw it again", Color(1, 0.8, 0.4))
+		_show_message("Not clear, throw it again", MUTED)
 	else:
 		wrong += 1
 		combo = 0
-		hud.pop("That was a %s" % label if mode == Mode.TECHNIQUES else "Wrong hand", BAD)
+		_show_message("That was a %s" % label.to_lower() if mode == Mode.TECHNIQUES else "Wrong hand", BAD)
 
 
 func _tier(intensity: float) -> int:
@@ -241,9 +239,7 @@ func _reset_counts() -> void:
 	best_combo = 0
 	total_punches = 0
 	reaction_times.clear()
-	history.clear()
-	for key: String in tally:
-		tally[key] = 0
+	message_left = 0.0
 
 
 func _set_mode(new_mode: Mode) -> void:
@@ -251,19 +247,24 @@ func _set_mode(new_mode: Mode) -> void:
 	_reset_counts()
 	wanted = {}
 	state = State.PLAYING if mode == Mode.FREE else State.READY
-	# The middle of the screen is the bag, or the trainer in pad mode.
 	drill.stop()
-	bag.visible = mode != Mode.PADS
-	trainer.visible = mode == Mode.PADS
+	_show_opponent()
 	if mode == Mode.PADS:
 		trainer.say("Press Space when you're ready.", "neutral", 600.0)
-	queue_redraw()
+
+
+## The right half of the screen is the bag, or the coach in pad mode. Both are hidden when
+## a round has finished, because the HUD writes the result there.
+func _show_opponent() -> void:
+	bag.visible = mode != Mode.PADS and state != State.FINISHED
+	trainer.visible = mode == Mode.PADS and state != State.FINISHED
 
 
 func _start_round() -> void:
 	_reset_counts()
 	state = State.PLAYING
 	round_left = round_seconds()
+	_show_opponent()
 	if mode == Mode.PADS:
 		sfx.play("bell")
 		drill.start()
@@ -274,7 +275,7 @@ func _start_round() -> void:
 func _next_prompt() -> void:
 	if mode == Mode.HANDS:
 		var hand: String = ["left", "right"].pick_random()
-		wanted = {"label": hand.to_upper(), "hand": hand}
+		wanted = {"label": hand.capitalize(), "hand": hand}
 		prompt_total = 2.0
 	else:
 		# Never ask for the same thing twice in a row.
@@ -305,20 +306,15 @@ func average_reaction() -> float:
 func _finish_round() -> void:
 	state = State.FINISHED
 	wanted = {}
+	_show_opponent()
 	if mode == Mode.PADS:
 		drill.stop()
 		sfx.play("bell")
-		trainer.say("Time! Good work.", "good", 600.0)
 	print("ROUND RESULT: mode=%s score=%d correct=%d wrong=%d missed=%d accuracy=%.0f%% avg_reaction=%.2fs best_combo=%d" % [
 		MODE_NAMES[mode], score, correct, wrong, missed, accuracy(), average_reaction(), best_combo])
 
 
 func _draw() -> void:
-	# The room behind everything: wall, a soft light behind the bag, floor and ceiling beam.
-	draw_rect(Rect2(-20, -20, 1320, 760), Color(0.07, 0.078, 0.1))
-	for i in 5:
-		draw_circle(Vector2(720, 330), 300.0 - i * 44.0, Color(1, 1, 1, 0.012))
-	draw_rect(Rect2(-20, 628, 1320, 112), Color(0.092, 0.1, 0.128))
-	draw_line(Vector2(-20, 628), Vector2(1300, 628), Color(1, 1, 1, 0.07), 2.0)
-	if mode != Mode.PADS:
-		draw_rect(Rect2(600, 64, 240, 12), Color(0.2, 0.215, 0.25))  # the beam the bag hangs from
+	# A flat background and one thin line between the two halves.
+	draw_rect(Rect2(0, 0, 1280, 720), BACKGROUND)
+	draw_line(Vector2(640, 72), Vector2(640, 664), DIVIDER, 1.0)

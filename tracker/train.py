@@ -1,6 +1,6 @@
 """Retrains the punch model from every example saved so far, and prints how accurate it is.
 
-python train.py           train from training/examples.csv
+python train.py           train from training/examples_v2.csv
 python train.py --reset   delete all examples and the model, to start again
 """
 

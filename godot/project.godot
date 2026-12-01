@@ -32,4 +32,4 @@ window/stretch/mode="canvas_items"
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
-environment/defaults/default_clear_color=Color(0.08, 0.08, 0.1, 1)
+environment/defaults/default_clear_color=Color(0.078, 0.078, 0.078, 1)

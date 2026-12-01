@@ -4,7 +4,7 @@ extends Node
 ##
 ## This script decides what is asked and whether you did it. It tells the other nodes what
 ## to show: trainer.gd (the padman), skeleton.gd (the warning ring on your head), sfx.gd
-## and the HUD. The round timer and score live in main.gd.
+## and main.gd, which keeps the round timer and the score.
 
 ## Combinations in order of difficulty. After a slip right the counter is usually the
 ## cross, and after a slip left the lead hook, because that is the hand you have loaded.
@@ -63,7 +63,7 @@ var combo_sloppy := false
 var combo_power := 0.0
 var last_combo := -1
 
-# Round totals, shown in the HUD and the summary.
+# Round totals, shown in the summary at the end of the round.
 var combos_done := 0
 var combos_failed := 0
 var clean := 0
@@ -75,7 +75,6 @@ var slips_total := 0
 @onready var trainer: Node2D = get_node("../Trainer")
 @onready var skeleton: Node2D = get_node("../Skeleton")
 @onready var sfx: Node = get_node("../Sfx")
-@onready var hud: Node2D = get_node("../Hud")
 
 
 func setting(key: String) -> float:
@@ -102,6 +101,8 @@ func stop() -> void:
 	phase = Phase.OFF
 	steps = []
 	skeleton.threat = -1.0
+	# If the round ends or the mode changes while a shot is in the air, put that mitt back too.
+	trainer.shot_result(false)
 	trainer.present({})
 
 
@@ -131,15 +132,6 @@ func tick(delta: float) -> void:
 		Phase.PAUSE:
 			if timer <= 0.0:
 				_new_combo()
-
-
-## 0 to 1: how much of the current step's time is left. For the HUD bar.
-func step_fraction() -> float:
-	if phase == Phase.STRIKE:
-		return timer / setting("step")
-	if phase == Phase.SLIP:
-		return 1.0 - shot
-	return 0.0
 
 
 ## How far the head is to the side of its normal place, in shoulder widths.
@@ -235,7 +227,6 @@ func on_strike(info: Dictionary) -> void:
 	combo_power += intensity
 	game.correct += 1
 	game.score += points
-	hud.pop("+%d" % points, game.GOOD if is_clean else Color(1, 0.8, 0.4))
 	_advance()
 
 
@@ -289,7 +280,6 @@ func _judge_slip() -> void:
 	if not slipped:
 		sfx.play("hurt")
 		game.hurt = 1.0
-		game.shake = 1.0
 		if wrong_evade >= SLIP_NEEDED:
 			_fail("Wrong way! I said %s." % str(step["label"]).to_lower())
 		else:
@@ -297,6 +287,5 @@ func _judge_slip() -> void:
 		return
 	slips_made += 1
 	game.score += 2
-	hud.pop("Slipped", game.GOOD)
 	trainer.say(PRAISE_SLIP.pick_random() if skeleton.guard_up() else "Slipped it. Hands up though!", "good", 2.0)
 	_advance()

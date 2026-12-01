@@ -1,36 +1,37 @@
 extends Node2D
-## Draws the player as a full figure inside a panel, like a mirror.
+## Draws the player as a stick figure in the left half of the screen, like a mirror.
 ##
 ## The tracker sends 30 to 60 poses a second. This node moves the drawn figure towards the
 ## newest pose on every screen frame, so it looks smooth even between tracker frames.
 
 const LEFT_COLOUR := Color(1.0, 0.76, 0.28)
 const RIGHT_COLOUR := Color(0.33, 0.66, 1.0)
-const BODY := Color(0.91, 0.93, 0.96)
-const PANEL := Color(0.105, 0.12, 0.16)
-const MUTED := Color(0.54, 0.57, 0.64)
+const BODY := Color(1, 1, 1)
+const MUTED := Color(0.56, 0.56, 0.56)  # legs, and the smaller text
+const BACKGROUND := Color(0.078, 0.078, 0.078)
+const GOOD := Color(0.36, 0.86, 0.56)
+const BAD := Color(1.0, 0.42, 0.42)
 
 ## How quickly the figure catches up with the newest pose. Higher = snappier, lower = smoother.
 const FOLLOW_RATE := 34.0
 const MIN_VISIBILITY := 0.35
-const TRAIL_LENGTH := 14
 const SLIP_RING := 0.42  # size of the warning ring on your head, in shoulder widths
 
 const ARM_BONES := [[11, 13], [13, 15], [12, 14], [14, 16]]
 const LEG_BONES := [[23, 25], [25, 27], [24, 26], [26, 28]]
 const FOOT_BONES := [[27, 29], [29, 31], [27, 31], [28, 30], [30, 32], [28, 32]]
 
-@export var panel_size := Vector2(476, 604)
+## The part of the screen this node may draw in, starting at the node's position.
+@export var panel_size := Vector2(640, 616)
 
 var target: Array[Vector2] = []
 var shown: Array[Vector2] = []
 var visibility: Array[float] = []
 var aspect := 4.0 / 3.0
 var last_pose_time := -100.0
-var flash := {"left": 0.0, "right": 0.0}
-var trails := {"left": [], "right": []}
+var flash := {"left": 0.0, "right": 0.0}  # seconds left of the ring around a glove that just punched
 # The part of the camera picture being shown: centre and height, in picture units (0 to 1).
-# It follows your body slowly, so you fill the panel wherever you stand.
+# It follows your body slowly, so you fill your half of the screen wherever you stand.
 var view_centre := Vector2(0.5, 0.5)
 var view_height := 1.0
 
@@ -39,9 +40,11 @@ var view_height := 1.0
 var head_base := Vector2(0.5, 0.3)
 var has_head_base := false
 var threat := -1.0
-var threat_dir := 1.0  # which way to slip: 1 is your right (right of this panel), -1 your left
+var threat_dir := 1.0  # which way to slip: 1 is your right (right on screen), -1 your left
 var threat_flash := 0.0
 var threat_ok := true
+
+@onready var font: Font = get_parent().font
 
 
 func _ready() -> void:
@@ -62,7 +65,6 @@ func _on_pose(points: Array, new_aspect: float) -> void:
 		visibility[i] = float(p[2]) if p.size() > 2 else 1.0
 	if restart:
 		shown = target.duplicate()
-		trails = {"left": [], "right": []}
 		aspect = new_aspect
 		_follow_body(100.0)  # jump straight to the right framing
 	aspect = new_aspect
@@ -131,16 +133,11 @@ func _process(delta: float) -> void:
 		if head != null and threat < 0.0:
 			head_base = head_base.lerp(head, 1.0 - exp(-delta * 1.5)) if has_head_base else head
 			has_head_base = true
-		for item: Array in [["left", 15, 19, 17], ["right", 16, 20, 18]]:
-			var trail: Array = trails[item[0]]
-			trail.push_back(_glove_centre(item[1], item[2], item[3]))
-			if trail.size() > TRAIL_LENGTH:
-				trail.pop_front()
 	queue_redraw()
 
 
 func _area() -> Rect2:
-	return Rect2(Vector2(12, 44), panel_size - Vector2(24, 56))
+	return Rect2(Vector2(24, 24), panel_size - Vector2(48, 48))
 
 
 func _follow_body(delta: float) -> void:
@@ -167,7 +164,7 @@ func _follow_body(delta: float) -> void:
 
 
 func _image_rect() -> Rect2:
-	# Where the whole camera picture lands in panel pixels (it can be bigger than the panel).
+	# Where the whole camera picture lands in pixels (it can be bigger than the area we draw in).
 	var area := _area()
 	var scale_y := area.size.y / view_height
 	var size := Vector2(scale_y * aspect, scale_y)
@@ -193,20 +190,12 @@ func _bone(a: Vector2, b: Vector2, colour: Color, width: float) -> void:
 
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
-	_panel()
-	draw_string(font, Vector2(18, 28), "YOU", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, MUTED)
-	draw_circle(Vector2(panel_size.x - 196, 23), 6, LEFT_COLOUR)
-	draw_string(font, Vector2(panel_size.x - 184, 28), "left hand", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, MUTED)
-	draw_circle(Vector2(panel_size.x - 100, 23), 6, RIGHT_COLOUR)
-	draw_string(font, Vector2(panel_size.x - 88, 28), "right hand", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, MUTED)
-
 	var stale := Time.get_ticks_msec() / 1000.0 - last_pose_time > 1.0
 	if shown.size() < 33 or stale:
 		var title := "Waiting for the tracker" if not PoseReceiver.connected else "No body found"
 		var hint := "Run  python tracker.py  in the tracker folder" if not PoseReceiver.connected else "Step back until your head and hips are in the camera picture"
 		draw_string(font, Vector2(0, panel_size.y / 2 - 8), title, HORIZONTAL_ALIGNMENT_CENTER, panel_size.x, 22, BODY)
-		draw_string(font, Vector2(0, panel_size.y / 2 + 20), hint, HORIZONTAL_ALIGNMENT_CENTER, panel_size.x, 14, MUTED)
+		draw_string(font, Vector2(0, panel_size.y / 2 + 20), hint, HORIZONTAL_ALIGNMENT_CENTER, panel_size.x, 15, MUTED)
 		return
 
 	var r := _image_rect()
@@ -218,22 +207,17 @@ func _draw() -> void:
 	var unit := clampf(pts[11].distance_to(pts[12]), 24.0, 220.0)
 	var thick := unit * 0.17
 
-	# Legs and feet first, so the torso and arms draw over them.
+	# Legs and feet first, in grey, so the white torso and arms draw over them.
 	for bone: Array in LEG_BONES:
 		if _ok(bone[0]) and _ok(bone[1]):
-			_bone(pts[bone[0]], pts[bone[1]], BODY.darkened(0.25), thick)
+			_bone(pts[bone[0]], pts[bone[1]], MUTED, thick)
 	for bone: Array in FOOT_BONES:
 		if _ok(bone[0]) and _ok(bone[1]):
-			_bone(pts[bone[0]], pts[bone[1]], BODY.darkened(0.25), thick * 0.55)
+			_bone(pts[bone[0]], pts[bone[1]], MUTED, thick * 0.55)
 
-	# Torso as a filled shape with an outline.
+	# Torso: an outline from the shoulders down to the hips.
 	var shoulders := _ok(11) and _ok(12)
 	if shoulders and _ok(23) and _ok(24):
-		var fill := Color(BODY, 0.16)
-		var colours := PackedColorArray([fill, fill, fill])
-		var uvs := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
-		draw_primitive(PackedVector2Array([pts[11], pts[12], pts[24]]), colours, uvs)
-		draw_primitive(PackedVector2Array([pts[11], pts[24], pts[23]]), colours, uvs)
 		_bone(pts[11], pts[23], BODY, thick * 0.7)
 		_bone(pts[12], pts[24], BODY, thick * 0.7)
 		_bone(pts[23], pts[24], BODY, thick * 0.7)
@@ -249,8 +233,7 @@ func _draw() -> void:
 			radius = maxf(pts[7].distance_to(pts[8]) * 0.66, unit * 0.28)
 		if shoulders:
 			_bone((pts[11] + pts[12]) / 2.0, centre, BODY, thick * 0.8)
-		draw_circle(centre, radius, PANEL)
-		draw_circle(centre, radius, Color(BODY, 0.2))
+		draw_circle(centre, radius, BACKGROUND)  # hides the end of the neck inside the head
 		draw_arc(centre, radius, 0, TAU, 40, BODY, maxf(thick * 0.45, 3.0), true)
 		for eye: int in [2, 5]:
 			if _ok(eye):
@@ -259,30 +242,20 @@ func _draw() -> void:
 	for bone: Array in ARM_BONES:
 		if _ok(bone[0]) and _ok(bone[1]):
 			_bone(pts[bone[0]], pts[bone[1]], BODY, thick)
-	for joint: int in [11, 12, 13, 14, 23, 24, 25, 26]:
-		if _ok(joint):
-			draw_circle(pts[joint], thick * 0.3, PANEL)
 
-	# Gloves, with a trail that shows the path of each hand.
+	# Gloves in the two hand colours. A ring opens around a glove that has just punched.
 	for item: Array in [["left", 15, 19, 17, LEFT_COLOUR], ["right", 16, 20, 18, RIGHT_COLOUR]]:
 		var hand: String = item[0]
 		var wrist: int = item[1]
 		if not _ok(wrist):
 			continue
 		var colour: Color = item[4]
-		var trail: Array = trails[hand]
-		for j in range(1, trail.size()):
-			var a: Vector2 = r.position + trail[j - 1] * r.size
-			var b: Vector2 = r.position + trail[j] * r.size
-			var age := float(j) / trail.size()
-			draw_line(a, b, Color(colour, 0.5 * age), unit * 0.3 * age, true)
 		var centre := r.position + _glove_centre(wrist, item[2], item[3]) * r.size
 		var size := unit * 0.24
 		draw_circle(centre, size, colour)
-		draw_circle(centre - Vector2(size, size) * 0.3, size * 0.3, Color(1, 1, 1, 0.35))
 		var f: float = flash[hand] / 0.3
 		if f > 0.0:
-			draw_arc(centre, size + unit * 0.5 * (1.0 - f), 0, TAU, 40, Color(colour, f), 5.0 * f + 1.0, true)
+			draw_arc(centre, size + unit * 0.3 * (1.0 - f), 0, TAU, 40, colour, 2.0, true)
 
 	_draw_threat(r, unit)
 
@@ -295,27 +268,16 @@ func _draw_threat(r: Rect2, unit: float) -> void:
 	var centre := r.position + head_base * r.size
 	var danger := unit * SLIP_RING
 	if threat >= 0.0:
-		draw_circle(centre, danger, Color(1.0, 0.3, 0.3, 0.14 + 0.2 * threat))
-		draw_arc(centre, danger, 0, TAU, 40, Color(1.0, 0.42, 0.42, 0.7), 2.0, true)
-		draw_arc(centre, lerpf(danger * 2.8, danger, threat), 0, TAU, 48, Color(1.0, 0.42, 0.42), 5.0, true)
+		draw_arc(centre, danger, 0, TAU, 40, BAD, 2.0, true)
+		draw_arc(centre, lerpf(danger * 1.8, danger, threat), 0, TAU, 48, BAD, 5.0, true)
 		# A green circle and arrow show where to put your head.
-		var green := Color(0.36, 0.86, 0.56)
 		var safe := centre + Vector2(threat_dir * unit * 0.95, unit * 0.12)
-		draw_arc(safe, danger * 0.8, 0, TAU, 40, green, 4.0, true)
+		draw_arc(safe, danger * 0.8, 0, TAU, 40, GOOD, 4.0, true)
 		var tip := centre + Vector2(threat_dir * (unit * 0.95 - danger * 0.8), unit * 0.12)
 		var tail := centre + Vector2(threat_dir * danger, unit * 0.06)
-		draw_line(tail, tip, green, 5.0, true)
-		draw_line(tip, tip + Vector2(-threat_dir * 14, -11), green, 5.0, true)
-		draw_line(tip, tip + Vector2(-threat_dir * 14, 11), green, 5.0, true)
+		draw_line(tail, tip, GOOD, 5.0, true)
+		draw_line(tip, tip + Vector2(-threat_dir * 14, -11), GOOD, 5.0, true)
+		draw_line(tip, tip + Vector2(-threat_dir * 14, 11), GOOD, 5.0, true)
 	elif threat_flash > 0.0:
-		var colour := Color(0.36, 0.86, 0.56) if threat_ok else Color(1.0, 0.42, 0.42)
-		draw_arc(centre, danger, 0, TAU, 40, Color(colour, threat_flash * 2.0), 6.0, true)
-
-
-func _panel() -> void:
-	var box := StyleBoxFlat.new()
-	box.bg_color = PANEL
-	box.set_corner_radius_all(14)
-	box.border_color = Color(1, 1, 1, 0.08)
-	box.set_border_width_all(1)
-	draw_style_box(box, Rect2(Vector2.ZERO, panel_size))
+		# For half a second after the shot: green if you slipped it, red if it landed.
+		draw_arc(centre, danger, 0, TAU, 40, GOOD if threat_ok else BAD, 5.0, true)

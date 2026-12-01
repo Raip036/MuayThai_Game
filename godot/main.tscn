@@ -12,17 +12,17 @@
 script = ExtResource("1_main")
 
 [node name="Skeleton" type="Node2D" parent="."]
-position = Vector2(32, 72)
+position = Vector2(0, 56)
 script = ExtResource("2_skel")
-panel_size = Vector2(476, 604)
+panel_size = Vector2(640, 616)
 
 [node name="Bag" type="Node2D" parent="."]
-position = Vector2(720, 76)
+position = Vector2(960, 180)
 script = ExtResource("3_bag")
 
 [node name="Trainer" type="Node2D" parent="."]
 visible = false
-position = Vector2(720, 370)
+position = Vector2(960, 380)
 script = ExtResource("5_trainer")
 
 [node name="PadDrill" type="Node" parent="."]
