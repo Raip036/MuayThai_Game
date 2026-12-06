@@ -62,6 +62,8 @@ var repeat_combo := false
 var combo_sloppy := false
 var combo_power := 0.0
 var last_combo := -1
+# Punches that landed on an early hit and are waiting for their name: hit id -> technique called.
+var waiting_for_name := {}
 
 # Round totals, shown in the summary at the end of the round.
 var combos_done := 0
@@ -94,6 +96,7 @@ func start() -> void:
 	slips_total = 0
 	repeat_combo = false
 	last_combo = -1
+	waiting_for_name.clear()
 	_new_combo()
 
 
@@ -204,19 +207,60 @@ func _begin_step() -> void:
 		trainer.say(step["label"] + "!", "shout", 30.0)
 
 
+## An early hit: the tracker has seen a punch landing but has not named it yet.
+## If it is the right hand, the strike lands now: pad sound, mitt knocked back, next step.
+## It is counted as clean for the moment. on_strike corrects that when the name arrives.
+## A hit from the wrong hand is ignored here, because an early hit is only a quick guess.
+## The wrong hand fails the combination when the named punch confirms it.
+func on_hit(info: Dictionary) -> void:
+	if phase != Phase.STRIKE:
+		return
+	var step := steps[index]
+	if info["hand"] != step["hand"]:
+		return
+	var intensity := float(info["intensity"])
+	sfx.play("pad", lerpf(-7.0, 0.0, intensity), randf_range(0.92, 1.08))
+	trainer.hit(info)
+	waiting_for_name[info["id"]] = step["technique"]
+	clean += 1
+	combo_power += intensity
+	game.correct += 1
+	game.score += 2
+	_advance()
+
+
+## A named punch.
 func on_strike(info: Dictionary) -> void:
+	var intensity := float(info["intensity"])
+	if waiting_for_name.has(info.get("id", 0)):
+		# This punch already landed on its early hit. Now it has a name: was it the one called?
+		var called: String = waiting_for_name[info["id"]]
+		waiting_for_name.erase(info["id"])
+		if info["technique"] == called:
+			if intensity >= 0.75:
+				game.score += 1  # a hard clean punch is worth 3, and 2 were given on the hit
+		else:
+			clean -= 1
+			sloppy += 1
+			combo_sloppy = true
+			game.score -= 1  # a sloppy punch is worth 1
+			if phase == Phase.PAUSE and not repeat_combo:
+				# The combination was already praised. Take it back.
+				trainer.say(PRAISE_SLOPPY.pick_random(), "bad", 2.0)
+		return
 	if phase != Phase.STRIKE:
 		return  # punches thrown while the trainer is talking or swinging do not count
 	var step := steps[index]
 	if info["hand"] != step["hand"]:
 		_fail("Wrong hand! I called %s." % step["label"])
 		return
-	# Right hand. If the tracker named a different punch it still lands, but it is marked
-	# sloppy and scores less. That also keeps the drill playable when the tracker misnames one.
+	# Right hand, and no early hit was counted for it, so it lands now. If the tracker named
+	# a different punch it still lands, but it is marked sloppy and scores less. That keeps
+	# the drill playable when the tracker misnames one.
 	var is_clean: bool = info["technique"] == step["technique"]
-	var intensity := float(info["intensity"])
-	sfx.play("pad", lerpf(-7.0, 0.0, intensity), randf_range(0.92, 1.08))
-	trainer.hit(info)
+	if not info.get("early", false):
+		sfx.play("pad", lerpf(-7.0, 0.0, intensity), randf_range(0.92, 1.08))
+		trainer.hit(info)
 	var points := 1
 	if is_clean:
 		clean += 1

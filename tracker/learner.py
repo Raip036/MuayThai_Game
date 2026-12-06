@@ -15,13 +15,18 @@ import os
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# "v2": examples recorded before the flat-picture measurements were added cannot be mixed in.
-MODEL_PATH = os.path.join(HERE, "training", "punch_model_v2.json")
+# "v4": models and training mode examples saved before the latest measurements were added
+# cannot be mixed in. Recordings are not affected: they hold the raw points, so their
+# examples are worked out again every time.
+MODEL_PATH = os.path.join(HERE, "training", "punch_model_v4.json")
 CLASSES = ["straight", "hook", "uppercut", "none"]
 # The raw measurements saved for every movement (see _finish in detector.py).
 RAW = ["inward", "up", "forward", "travel", "elbow_start", "elbow_end",
        "end_inward", "end_up", "end_forward", "peak_speed", "duration",
-       "flat_inward", "flat_up", "fore_in_start", "fore_up_start", "fore_in_end", "fore_up_end"]
+       "flat_inward", "flat_up", "fore_in_start", "fore_up_start", "fore_in_end", "fore_up_end",
+       "upper_in_start", "upper_up_start", "upper_in_end", "upper_up_end",
+       "reach_start", "reach_end", "turn",
+       "hand_start", "hand_end", "depth_start", "depth_end", "fist_start", "fist_max", "fist_seen"]
 
 
 def features(stroke):
@@ -44,6 +49,27 @@ def features(stroke):
         math.hypot(s["fore_in_end"], s["fore_up_end"]),
         # How much the forearm shortened in the picture during the punch.
         math.hypot(s["fore_in_end"], s["fore_up_end"]) - math.hypot(s["fore_in_start"], s["fore_up_start"]),
+        # The next six were chosen from a real recording, where they separated straight
+        # punches from other movements better than anything based on depth.
+        # A straight starts from the guard, with the wrist close to its shoulder:
+        s["reach_start"], s["reach_end"] - s["reach_start"],
+        # The elbow lifts in the picture as the arm goes out towards the camera, and the
+        # upper arm looks shorter because it now points at the lens:
+        s["upper_up_end"] - s["upper_up_start"],
+        math.hypot(s["upper_in_end"], s["upper_up_end"]) - math.hypot(s["upper_in_start"], s["upper_up_start"]),
+        # The punching shoulder turns towards the camera:
+        s["turn"],
+        # How fast the elbow straightened, in hundreds of degrees a second:
+        (s["elbow_end"] - s["elbow_start"]) / max(s["duration"], 0.03) / 100.0,
+        # Looming. Something coming at the lens looks bigger. These need no depth estimate.
+        # How much the hand grew in the picture, from the body model's rough hand points:
+        math.log(max(s["hand_end"], 1e-3) / max(s["hand_start"], 1e-3)),
+        # The body model's picture-based depth of the wrist: its change, and where it ended.
+        s["depth_end"] - s["depth_start"], s["depth_end"],
+        # How much the fist grew, from the hand model. When the hand model did not see the
+        # fist, the growth is 0 and fist_seen tells the model not to read anything into it.
+        s["fist_seen"],
+        math.log(max(s["fist_max"], 1e-3) / max(s["fist_start"], 1e-3)) if s["fist_seen"] else 0.0,
     ]
 
 

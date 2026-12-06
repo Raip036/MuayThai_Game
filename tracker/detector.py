@@ -25,6 +25,8 @@ from collections import deque
 
 import numpy as np
 
+from hands import fist_size
+
 L_SHOULDER, R_SHOULDER = 11, 12
 L_ELBOW, R_ELBOW = 13, 14
 L_WRIST, R_WRIST = 15, 16
@@ -32,6 +34,8 @@ HANDS = {
     "left": (L_SHOULDER, L_ELBOW, L_WRIST),
     "right": (R_SHOULDER, R_ELBOW, R_WRIST),
 }
+# The body model's rough hand points: (pinky, index) for each hand.
+FINGERS = {"left": (17, 19), "right": (18, 20)}
 
 RULES = {
     # A stroke must reach this wrist speed (shoulder widths per second) to count.
@@ -42,10 +46,18 @@ RULES = {
     # sharply when the arm reaches full length, so this is about the moment of impact.
     # Lower waits longer (more certain, more lag). Higher fires sooner.
     "end_fraction": 0.7,
+    # How many frames in a row the speed must stay under that before the stroke is judged.
+    # 1 is fastest. 2 stops one shaky frame from cutting a punch into pieces, which on a
+    # real recording happened often enough to lose a third of the straight punches.
+    "end_frames": 2,
     # The hand must travel at least this far (shoulder widths).
     "min_travel": 0.45,
     # Minimum time between two punches from the same hand (seconds).
     "cooldown": 0.18,
+    # An early "hit" is reported while the hand is still moving, as soon as it has reached
+    # punch speed and gone this far (shoulder widths) towards the target. The game reacts
+    # to the hit straight away. The punch is named a few frames later, when it is judged.
+    "hit_travel": 0.3,
     # Longest a single stroke can last (seconds).
     "max_duration": 0.6,
     # Wrist, elbow and shoulder must be at least this visible.
@@ -82,6 +94,15 @@ def elbow_angle(shoulder, elbow, wrist):
     return math.degrees(math.acos(cos))
 
 
+def going_away(inward, up, forward):
+    """True when a movement is mainly down, backwards or out to the side: the wind-up before
+    a punch, or the hand coming back after one. Only the biggest of the three directions
+    decides. A hook travels inward and a little backward, and a cross goes forward and a
+    little outward. Those are punches, because their main direction is towards the target."""
+    biggest = max((inward, up, forward), key=abs)
+    return biggest < 0.0
+
+
 def classify(d, elbow_start, elbow_end, end, rest=None, rules=RULES):
     """Decide what a finished stroke was.
 
@@ -97,11 +118,11 @@ def classify(d, elbow_start, elbow_end, end, rest=None, rules=RULES):
     travel = math.sqrt(inw * inw + up * up + fwd * fwd)
     if travel < rules["min_travel"]:
         return None, "short"
-    if up < -0.5 * travel:
-        return None, "downward"  # the hand was dropped
-    if fwd < -0.5 * travel:
-        return None, "retract"  # the hand was pulled back
-    if inw < -0.5 * travel:
+    if going_away(inw, up, fwd):
+        if -up >= max(-fwd, -inw):
+            return None, "downward"  # the hand was dropped
+        if -fwd >= -inw:
+            return None, "retract"  # the hand was pulled back
         return None, "outward"  # the hand moved out to the side
 
     extension = elbow_end - elbow_start
@@ -129,6 +150,7 @@ def classify(d, elbow_start, elbow_end, end, rest=None, rules=RULES):
 class _Hand:
     def __init__(self):
         self.last_accept = -1e9
+        self.last_hit = -1e9
         self.rest = None  # where this hand sits when it is not moving
         self.reset()
 
@@ -140,7 +162,9 @@ class _Hand:
         self.last_t = None
         self.history = deque()
         self.elbow = 180.0
-        self.flat = np.zeros(4)
+        self.flat = np.zeros(10)
+        self.fist = None  # size of the fist in the picture, from the hand model
+        self.fist_t = -1e9
 
 
 class PunchClassifier:
@@ -158,6 +182,8 @@ class PunchClassifier:
         self.scale2 = None  # shoulder width as seen in the flat picture
         self.hands = {"left": _Hand(), "right": _Hand()}
         self.shoulder_width = None
+        self.hits = []  # early hits found by the latest update(), see _early_hit
+        self.next_id = 1  # every stroke gets a number, so a hit can be matched to its name
 
     # The lead hand is the one in front: left for orthodox, right for southpaw.
     @property
@@ -179,11 +205,15 @@ class PunchClassifier:
         for h in self.hands.values():
             h.reset()
 
-    def update(self, world, image, t):
+    def update(self, world, image, t, hands=None):
         """world: 33 x 3 array of MediaPipe world landmarks (metres).
         image: 33 x 3 array of (x, y, visibility) in the camera picture, x and y from 0 to 1.
+               A fourth column, if present, is the picture-based depth of each point.
         t: time in seconds.
-        Returns a list of stroke dictionaries. Accepted punches have "accepted": True."""
+        hands: optional 2 x 21 x 2 array from HandTracker.find (left hand, right hand).
+        Returns a list of stroke dictionaries. Accepted punches have "accepted": True.
+        After each call, self.hits holds any early hits from this frame."""
+        self.hits = []
         world = np.asarray(world, dtype=float)
         image = np.asarray(image, dtype=float)
         if self.angle:
@@ -207,6 +237,7 @@ class PunchClassifier:
         # Turning side on makes the shoulders look narrow, so keep the widest seen lately.
         self.scale2 = width2 if self.scale2 is None else max(width2, self.scale2 * 0.998)
         self.flat, self.flat_mid = flat, (flat[L_SHOULDER] + flat[R_SHOULDER]) / 2.0
+        self.hands_now = hands
 
         strokes = []
         for name, (i_sh, i_el, i_wr) in HANDS.items():
@@ -242,7 +273,33 @@ class PunchClassifier:
         flip = np.array([side2, -1.0]) / max(self.scale2, 1e-6)
         wrist2 = (self.flat[i_wr] - self.flat_mid) * flip
         fore2 = (self.flat[i_wr] - self.flat[i_el]) * flip  # the forearm as an arrow
-        flat_now = np.concatenate([wrist2, fore2])
+        upper2 = (self.flat[i_el] - self.flat[i_sh]) * flip  # the upper arm as an arrow
+        # How far the wrist is from its own shoulder in the picture. In guard it is close.
+        reach2 = float(np.linalg.norm(self.flat[i_wr] - self.flat[i_sh])) / max(self.scale2, 1e-6)
+        # How far this shoulder is turned towards the camera, compared with the other one.
+        # Throwing a straight punch turns the punching shoulder forward.
+        other = R_SHOULDER if i_sh == L_SHOULDER else L_SHOULDER
+        turn = float(world[other][2] - world[i_sh][2]) / self.shoulder_width
+        # Size of the hand in the picture from the body model's three hand points. Rough,
+        # but always there. A hand coming at the lens looks bigger.
+        i_pinky, i_index = FINGERS[name]
+        hand2 = float(np.linalg.norm(self.flat[i_index] - self.flat[i_pinky])
+                      + np.linalg.norm(self.flat[i_index] - self.flat[i_wr])
+                      + np.linalg.norm(self.flat[i_pinky] - self.flat[i_wr])) / max(self.scale2, 1e-6)
+        # The body model's second depth estimate, which comes with the picture points and
+        # is worked out differently from the 3D one. Wrist against shoulders, positive
+        # towards the camera, in picture shoulder widths. Zero if it was not supplied.
+        depth2 = 0.0
+        if image.shape[1] > 3:
+            shoulders_z = (image[L_SHOULDER][3] + image[R_SHOULDER][3]) / 2.0
+            depth2 = -float(image[i_wr][3] - shoulders_z) * self.aspect / max(self.scale2, 1e-6)
+        flat_now = np.concatenate([wrist2, fore2, upper2, [reach2, turn, hand2, depth2]])
+        # Size of the fist from the hand model, when it found this hand in this frame.
+        fist_now = None
+        if self.hands_now is not None:
+            fist_now = fist_size(self.hands_now[0 if name == "left" else 1], self.aspect)
+            if fist_now is not None:
+                fist_now /= max(self.scale2, 1e-6)
 
         if h.pos is None or t - h.last_t > r["max_gap"]:
             h.reset()
@@ -260,6 +317,11 @@ class PunchClassifier:
         h.pos, h.last_t = new_pos, t
         h.elbow += r["smoothing"] * (angle - h.elbow)
         h.flat = h.flat + r["smoothing"] * (flat_now - h.flat)
+        if fist_now is not None:
+            fresh = h.fist is not None and t - h.fist_t < 0.3
+            h.fist = h.fist + r["smoothing"] * (fist_now - h.fist) if fresh else fist_now
+            h.fist_t = t
+        fist_seen = h.fist is not None and t - h.fist_t < 0.25
 
         start_speed = r["start_fraction"] * r["threshold"]
         stroke = None
@@ -271,6 +333,12 @@ class PunchClassifier:
                 h.peak = h.speed
                 h.far = 0.0
                 h.far_pos, h.far_elbow, h.far_flat = h.pos, h.elbow, h.flat
+                h.id, self.next_id = self.next_id, self.next_id + 1
+                h.hit_sent = False
+                h.slow_frames = 0
+                # The fist's size as the stroke starts, and the biggest it gets during it.
+                h.fist_start = h.fist if fist_seen else None
+                h.fist_max = h.fist_start
                 h.state = ACTIVE
                 self._track_far(h)
             else:
@@ -285,11 +353,20 @@ class PunchClassifier:
         elif h.state == ACTIVE:
             h.peak = max(h.peak, h.speed)
             self._track_far(h)
+            if fist_now is not None:
+                h.fist_max = h.fist if h.fist_max is None else max(h.fist_max, h.fist)
             dist = float(np.linalg.norm(h.pos - h.onset_pos))
+            if not h.hit_sent and self._early_hit(h, t):
+                h.hit_sent = True
+                h.last_hit = t
+                self.hits.append({"id": h.id, "hand": name, "lead": name == self.lead_hand,
+                                  "time": t, "intensity": self._intensity(h.peak)})
             # The stroke is judged the moment the hand starts to slow (see end_fraction),
             # has started coming back, or has gone on too long. It must have reached punch
             # speed first, so a slow start is not cut off early.
-            slowed = h.speed < r["end_fraction"] * h.peak and h.peak >= 0.7 * r["threshold"]
+            slow_now = h.speed < r["end_fraction"] * h.peak and h.peak >= 0.7 * r["threshold"]
+            h.slow_frames = h.slow_frames + 1 if slow_now else 0
+            slowed = h.slow_frames >= r["end_frames"]
             ended = slowed or dist < h.far - 0.15 or t - h.onset_t > r["max_duration"]
             if ended:
                 stroke = self._finish(name, h, t)
@@ -307,6 +384,34 @@ class PunchClassifier:
                 self._to_idle(h, t)
 
         return stroke
+
+    def _intensity(self, peak):
+        # With a trained model, full power is your own hard-punch speed.
+        full = self.model.speed_ref if self.model is not None else 2.5 * self.rules["threshold"]
+        return min(peak / full, 1.0)
+
+    def _early_hit(self, h, t):
+        """True when a stroke in progress already looks like a punch landing: fast enough,
+        far enough, and not going down, backwards, out to the side or home to the guard.
+        It is a quick guess made before the hand has slowed, so it can be wrong. The full
+        judgement still happens in _finish."""
+        r = self.rules
+        if h.peak < r["threshold"] or t - h.last_hit < r["cooldown"]:
+            return False
+        d = h.pos - h.onset_pos
+        travel = float(np.linalg.norm(d))
+        if travel < r["hit_travel"]:
+            return False
+        if going_away(d[0], d[1], d[2]):
+            return False  # mainly outward, downward or backward
+        if h.rest is not None:
+            # A hand that started away from its guard and is closing on it is coming home.
+            # (This also holds back the early hit for an uppercut thrown from low. It is
+            # still named at the end as usual, a few frames later.)
+            start_gap = float(np.linalg.norm(h.onset_pos - h.rest))
+            if start_gap > r["guard_radius"] and float(np.linalg.norm(h.pos - h.rest)) < start_gap:
+                return False
+        return True
 
     @staticmethod
     def _to_idle(h, t):
@@ -329,6 +434,8 @@ class PunchClassifier:
             return None  # too slow to be worth reporting at all
         d = h.far_pos - h.onset_pos
         stroke = {
+            "id": h.id,
+            "hit": h.hit_sent,  # True if an early hit was already reported for this stroke
             "hand": name,
             "lead": name == self.lead_hand,
             "accepted": False,
@@ -353,7 +460,27 @@ class PunchClassifier:
             "fore_up_start": float(h.onset_flat[3]),
             "fore_in_end": float(h.far_flat[2]),
             "fore_up_end": float(h.far_flat[3]),
-            "intensity": min(h.peak / (2.5 * r["threshold"]), 1.0),
+            # The upper arm at the start and end, the wrist's distance from its shoulder,
+            # and how much the punching shoulder turned towards the camera.
+            "upper_in_start": float(h.onset_flat[4]),
+            "upper_up_start": float(h.onset_flat[5]),
+            "upper_in_end": float(h.far_flat[4]),
+            "upper_up_end": float(h.far_flat[5]),
+            "reach_start": float(h.onset_flat[6]),
+            "reach_end": float(h.far_flat[6]),
+            "turn": float(h.far_flat[7] - h.onset_flat[7]),
+            # Looming: how big the hand looked at the start and end (rough, from the body
+            # model), the second depth estimate at the start and end, and the fist's size
+            # from the hand model at the start and at its biggest. fist_seen is 1 only when
+            # the hand model saw the fist at both moments.
+            "hand_start": float(h.onset_flat[8]),
+            "hand_end": float(h.far_flat[8]),
+            "depth_start": float(h.onset_flat[9]),
+            "depth_end": float(h.far_flat[9]),
+            "fist_start": float(h.fist_start or 0.0),
+            "fist_max": float(h.fist_max or 0.0),
+            "fist_seen": int(h.fist_start is not None and h.fist_max is not None),
+            "intensity": self._intensity(h.peak),
             "confidence": 0.0,
         }
         if h.peak < r["threshold"]:
@@ -363,7 +490,6 @@ class PunchClassifier:
             # Trained on your own punches: it decides the type, or that this is not a punch.
             kind, confidence = self.model.predict(stroke)
             reason = "not a punch" if kind is None else ""
-            stroke["intensity"] = min(h.peak / self.model.speed_ref, 1.0)
         else:
             kind, reason = classify(d, h.onset_elbow, h.far_elbow, h.far_pos, h.rest, r)
             confidence = 0.5 if kind == "punch" else 1.0

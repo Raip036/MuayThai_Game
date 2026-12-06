@@ -186,6 +186,32 @@ def test_works_at_20_frames_per_second():
     assert got == [("left", "jab", True), ("right", "cross", False)], got
 
 
+def test_fist_growing_is_measured_when_the_hand_model_sees_it():
+    # A jab, with a made-up hand that doubles in size as the fist comes at the camera.
+    # With no hand data the fist measurements must be marked as not seen.
+    for with_hands in (True, False):
+        clf = PunchClassifier()
+        clf.aspect = 1.0
+        left, t, strokes = POSES["guard"], 0.0, []
+        for seconds, name in [(0.4, "guard"), (FAST, "straight"), (BACK, "guard"), (0.4, "guard")]:
+            n = max(1, round(seconds * 30))
+            for i in range(1, n + 1):
+                t += 1 / 30
+                now = blend(left, POSES[name], i / n)
+                world, image = frame(now, POSES["guard"])
+                out = 1.0 + (-now[0][2] - 0.22) / 0.40  # 1 in guard, 2 with the arm fully out
+                palm = np.array([[0.0, 0.0], [0.02, 0.03], [0.0, 0.035], [-0.02, 0.03], [-0.035, 0.02]]) * out
+                hands = np.full((2, 21, 2), np.nan)
+                hands[0, [0, 5, 9, 13, 17]] = image[15, :2] + palm
+                strokes += clf.update(world, image, t, hands if with_hands else None)
+            left = POSES[name]
+        jab = [s for s in strokes if s["accepted"]][0]
+        if with_hands:
+            assert jab["fist_seen"] == 1 and jab["fist_max"] > 1.3 * jab["fist_start"], jab
+        else:
+            assert jab["fist_seen"] == 0, jab
+
+
 if __name__ == "__main__":
     tests = [(name, fn) for name, fn in sorted(globals().items()) if name.startswith("test_")]
     failed = 0

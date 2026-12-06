@@ -1,7 +1,8 @@
-"""Downloads MediaPipe pose models next to this file.
+"""Downloads MediaPipe models next to this file.
 
-python download_model.py            downloads full and lite (if missing)
-python download_model.py heavy      downloads the heavy model
+python download_model.py            downloads the full and lite body models and the hand model (if missing)
+python download_model.py heavy      downloads the heavy body model
+python download_model.py hands      downloads the hand model
 """
 
 import os
@@ -9,16 +10,24 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_{0}/float16/latest/pose_landmarker_{0}.task"
+BASE = "https://storage.googleapis.com/mediapipe-models/"
+BODY = BASE + "pose_landmarker/pose_landmarker_{0}/float16/latest/pose_landmarker_{0}.task"
+FILES = {
+    "lite": ("pose_landmarker_lite.task", BODY.format("lite")),
+    "full": ("pose_landmarker_full.task", BODY.format("full")),
+    "heavy": ("pose_landmarker_heavy.task", BODY.format("heavy")),
+    "hands": ("hand_landmarker.task", BASE + "hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"),
+}
 
-names = sys.argv[1:] or ["full", "lite"]
+names = sys.argv[1:] or ["full", "lite", "hands"]
 for name in names:
-    if name not in ("lite", "full", "heavy"):
-        raise SystemExit(f"Unknown model '{name}'. Choose lite, full or heavy.")
-    path = os.path.join(HERE, f"pose_landmarker_{name}.task")
+    if name not in FILES:
+        raise SystemExit(f"Unknown model '{name}'. Choose from: {', '.join(FILES)}.")
+    file_name, url = FILES[name]
+    path = os.path.join(HERE, file_name)
     if os.path.exists(path):
         print(name, "already here")
         continue
     print("Downloading", name, "...")
-    urllib.request.urlretrieve(URL.format(name), path)
+    urllib.request.urlretrieve(url, path)
     print("Saved", path)

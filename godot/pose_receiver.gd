@@ -5,8 +5,13 @@ extends Node
 
 ## points: 33 items of [x, y, visibility]. x and y are 0 to 1 in the mirrored camera picture.
 signal pose(points: Array, aspect: float)
+## An early hit: a punch is landing but has not been named yet. React to it at once.
+## info: {"id": int, "hand": "left"/"right", "lead": bool, "intensity": 0 to 1}
+signal hit(info: Dictionary)
+## A named punch, a few frames after its hit.
 ## info: {"hand": "left"/"right", "technique": "jab"/"cross"/"hook"/"uppercut"/"punch",
-##        "lead": bool, "intensity": 0 to 1}
+##        "lead": bool, "intensity": 0 to 1, "id": int, "early": bool}
+## "early" is true when a hit with the same id was already sent for this punch.
 signal strike(info: Dictionary)
 signal connection_changed(connected: bool)
 
@@ -62,9 +67,19 @@ func _handle(text: String) -> void:
 		"pose":
 			_pose_count += 1
 			pose.emit(msg["points"], float(msg.get("aspect", 16.0 / 9.0)))
+		"hit":
+			var hit_hand := str(msg.get("hand", "left"))
+			hit.emit({
+				"id": int(msg.get("id", 0)),
+				"hand": hit_hand,
+				"lead": bool(msg.get("lead", hit_hand == "left")),
+				"intensity": float(msg.get("intensity", 0.5)),
+			})
 		"event":
 			var hand := str(msg.get("hand", "left"))
 			var info := {
+				"id": int(msg.get("id", 0)),
+				"early": bool(msg.get("early", false)),
 				"hand": hand,
 				"technique": str(msg.get("technique", "punch")),
 				"lead": bool(msg.get("lead", hand == "left")),

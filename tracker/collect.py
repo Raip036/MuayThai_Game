@@ -21,6 +21,7 @@ from mediapipe.tasks.python import vision
 
 import training
 from detector import PunchClassifier
+from hands import HandTracker
 from tracker import BONES, COLOURS, Camera, VideoFile, find_model
 
 GREEN, RED, WHITE, GREY = (120, 220, 90), (90, 90, 255), (255, 255, 255), (170, 170, 170)
@@ -86,6 +87,7 @@ def main():
         running_mode=vision.RunningMode.VIDEO, num_poses=1))
     # No model and a low threshold here: record every fast movement and let the labels decide.
     detector = PunchClassifier(stance=args.stance, threshold=training.MIN_SPEED)
+    hand_tracker = HandTracker()
     source = VideoFile(args.video) if args.video else Camera(args.camera, 640, 480, args.fps)
 
     session = None
@@ -104,14 +106,16 @@ def main():
                     raise SystemExit("Nothing to record. Check the names given to --only.")
             last_ms = max(last_ms + 1, int(t * 1000))
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            result = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), last_ms)
+            picture = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            result = landmarker.detect_for_video(picture, last_ms)
 
             points, strokes = None, []
             if result.pose_landmarks:
-                image = np.array([[p.x, p.y, p.visibility] for p in result.pose_landmarks[0]])
+                image = np.array([[p.x, p.y, p.visibility, p.z] for p in result.pose_landmarks[0]])
                 world = np.array([[p.x, p.y, p.z] for p in result.pose_world_landmarks[0]])
                 detector.aspect = frame.shape[1] / frame.shape[0]
-                strokes = detector.update(world, image, t)
+                hands = hand_tracker.find(picture, last_ms, image, detector.aspect)
+                strokes = detector.update(world, image, t, hands)
                 points = [[1.0 - p[0], p[1], p[2]] for p in image]
             else:
                 detector.reset()

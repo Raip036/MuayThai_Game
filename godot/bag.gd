@@ -30,11 +30,21 @@ var impacts: Array[Dictionary] = []
 
 
 ## Call this when a punch lands. info is the dictionary from PoseReceiver.strike.
-func hit(info: Dictionary) -> void:
+## already_landed: the bag has already reacted to this punch's early hit, and the punch
+## has now been named. Only add what the type of punch changes.
+func hit(info: Dictionary, already_landed := false) -> void:
 	var technique: String = info["technique"]
 	var power := 0.4 + 0.6 * float(info["intensity"])
 	# On screen you are mirrored: your left hand is on the left, so it pushes the bag right.
 	var side := 1.0 if info["hand"] == "left" else -1.0
+	if already_landed:
+		match technique:
+			"hook":  # a hook swings the bag sideways more than the first push did
+				angle_vel += side * 1.2 * power
+				tilt_vel += side * 2.6 * power
+			"uppercut":  # an uppercut makes it hop
+				hop_vel -= 520.0 * power
+		return
 	var where := Vector2(-side * 16.0, BAG_H * 0.28)
 	match technique:
 		"jab":

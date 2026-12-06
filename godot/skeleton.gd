@@ -49,6 +49,7 @@ var threat_ok := true
 
 func _ready() -> void:
 	PoseReceiver.pose.connect(_on_pose)
+	PoseReceiver.hit.connect(_on_strike)  # the glove ring shows on the early hit
 	PoseReceiver.strike.connect(_on_strike)
 
 

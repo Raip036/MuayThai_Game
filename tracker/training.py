@@ -12,11 +12,12 @@ import time
 import numpy as np
 
 import learner
+from detector import going_away
 from learner import CLASSES, RAW
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDER = os.path.join(HERE, "training")
-EXAMPLES_PATH = os.path.join(FOLDER, "examples_v2.csv")
+EXAMPLES_PATH = os.path.join(FOLDER, "examples_v4.csv")
 COLUMNS = ["session", "label", "prompt", "hand", "lead"] + RAW
 
 # Movements slower than this (shoulder widths per second) are ignored while recording.
@@ -38,9 +39,26 @@ NOT_PUNCHES = ["Drop your hands, then bring them back up", "Bounce and move arou
 def away_from_target(stroke):
     """True for movements that cannot be the punch itself: down, backwards or out to the side.
     These are the wind-up before a punch and the hand coming back after it."""
-    travel = max(stroke["travel"], 1e-6)
-    return (stroke["up"] < -0.5 * travel or stroke["forward"] < -0.5 * travel
-            or stroke["inward"] < -0.5 * travel)
+    return going_away(stroke["inward"], stroke["up"], stroke["forward"])
+
+
+def pick_punch(strokes, label):
+    """Out of the movements in one repetition, which one was the punch?
+    A repetition is usually a wind-up, the punch and the return, and the camera does not
+    always see the punch as going "forward". So the choice uses what each punch is by
+    definition, which holds from any camera position:
+      straight   the movement where the elbow straightens most
+      hook       the movement that goes furthest across the body
+      uppercut   the movement that goes furthest up
+    Returns the chosen stroke, or None if nothing in the repetition fits."""
+    if label == "straight":
+        measure, least = (lambda s: s["elbow_end"] - s["elbow_start"]), 8.0
+    elif label == "hook":
+        measure, least = (lambda s: s["inward"]), 0.3
+    else:
+        measure, least = (lambda s: s["up"]), 0.3
+    fits = [s for s in strokes if measure(s) >= least]
+    return max(fits, key=measure) if fits else None
 
 
 class CollectSession:
@@ -113,14 +131,13 @@ class CollectSession:
 
     def _close_repetition(self, step, t):
         # One repetition is usually three movements: a small wind-up, the punch, the return.
-        # The punch is the fastest one that goes towards the target. The others are saved
-        # as "none", which teaches the model that pulling the hand back is not a punch.
-        candidates = [s for s in self.window if not away_from_target(s)]
-        if not candidates:
+        # pick_punch chooses the punch. The others are saved as "none", which teaches the
+        # model that winding up and pulling the hand back are not punches.
+        punch = pick_punch(self.window, step["label"])
+        if punch is None:
             self.flash = ("Missed that one, throw it again", t, False)
             self.window = []
             return
-        punch = max(candidates, key=lambda s: s["peak_speed"])
         self.rep_counter += 1
         for s in self.window:
             label = step["label"] if s is punch else "none"
@@ -187,7 +204,7 @@ def load_examples(path=EXAMPLES_PATH):
         return list(csv.DictReader(f))
 
 
-def train(rows, save_to=learner.MODEL_PATH):
+def train(rows, save_to=learner.MODEL_PATH, info=None):
     """Trains the model from example rows. Returns (model data or None, report as text)."""
     rows = [r for r in rows if r["label"] in CLASSES]
     counts = {c: sum(r["label"] == c for r in rows) for c in CLASSES}
@@ -224,6 +241,7 @@ def train(rows, save_to=learner.MODEL_PATH):
         "threshold": float(np.clip(0.6 * np.percentile(speeds, 10), MIN_SPEED, 6.0)),
         "info": {"trained": time.strftime("%Y-%m-%d %H:%M"), "examples": counts, "accuracy": round(accuracy, 3)},
     }
+    data["info"].update(info or {})
     if save_to:
         os.makedirs(os.path.dirname(save_to), exist_ok=True)
         with open(save_to, "w") as f:

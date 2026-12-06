@@ -58,13 +58,18 @@ def main():
     args = parser.parse_args()
 
     server = EventServer(port=args.port)
-    state = {"auto": args.auto, "running": True, "active": []}  # active: (hand, technique, start time)
+    state = {"auto": args.auto, "running": True, "active": [], "next_id": 0}  # active: (hand, technique, start time)
 
     def throw(technique, lead):
         hand = "left" if lead else "right"
         state["active"].append((hand, technique, time.monotonic()))
-        # The hit lands when the arm is fully out, a third of the way through the animation.
-        threading.Timer(PUNCH_SECONDS / 3, server.strike, args=(hand, technique, lead, random.uniform(0.35, 1.0))).start()
+        # Like the real tracker: an early hit just before the arm is fully out (a third of the
+        # way through the animation), then the named punch a moment later with the same id.
+        state["next_id"] += 1
+        number, power = state["next_id"], random.uniform(0.35, 1.0)
+        threading.Timer(PUNCH_SECONDS / 3 - 0.07, server.hit, args=(number, hand, lead, power)).start()
+        threading.Timer(PUNCH_SECONDS / 3, server.strike, args=(hand, technique, lead, power),
+                        kwargs={"hit_id": number, "early": True}).start()
         print("sent", "lead" if lead else "rear", technique)
 
     def pose_loop():

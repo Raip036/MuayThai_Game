@@ -54,10 +54,25 @@ class EventServer:
                 with self._lock:
                     self._clients.discard(client)
 
-    def strike(self, hand, technique, lead, intensity, confidence=1.0, player_id=0):
+    def hit(self, hit_id, hand, lead, intensity, player_id=0):
+        """An early hit: a punch is landing but has not been named yet. The game reacts to
+        this at once (sound, pad knocked back). The "event" with the same id follows."""
+        self.send({
+            "type": "hit",
+            "player_id": player_id,
+            "id": int(hit_id),
+            "hand": hand,
+            "lead": bool(lead),
+            "intensity": round(float(intensity), 3),
+            "timestamp_ms": int(time.time() * 1000),
+        })
+
+    def strike(self, hand, technique, lead, intensity, confidence=1.0, player_id=0, hit_id=0, early=False):
         self.send({
             "type": "event",
             "player_id": player_id,
+            "id": int(hit_id),  # matches the earlier "hit" message, if there was one
+            "early": bool(early),  # True if a "hit" was already sent for this punch
             "action_name": "punching_jabbing",
             "technique": technique,  # jab, cross, hook, uppercut, or punch if unclear
             "hand": hand,  # left or right, the player's own

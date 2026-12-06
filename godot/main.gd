@@ -80,6 +80,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	PoseReceiver.hit.connect(_on_hit)
 	PoseReceiver.strike.connect(_on_strike)
 	_set_mode(Mode.FREE)
 	# For testing:  godot --path . -- --mode=techniques --autostart
@@ -175,14 +176,33 @@ func _show_message(text: String, colour: Color, seconds := 0.8) -> void:
 	message_left = seconds
 
 
+## An early hit from the tracker: a punch is landing, type not known yet. Everything you
+## see and hear when a punch connects happens here, so it feels immediate. The name of the
+## punch arrives a few frames later in _on_strike, which does the scoring.
+func _on_hit(info: Dictionary) -> void:
+	var intensity := float(info["intensity"])
+	if mode == Mode.PADS:
+		if state == State.PLAYING:
+			drill.on_hit(info)
+		else:
+			trainer.hit(info)
+			sfx.play("pad", lerpf(-7.0, 0.0, intensity), randf_range(0.92, 1.08))
+		return
+	bag.hit({"hand": info["hand"], "technique": "punch", "intensity": intensity})
+	sfx.play("bag", lerpf(-8.0, 0.0, intensity), randf_range(0.9, 1.1))
+
+
 func _on_strike(info: Dictionary) -> void:
 	var technique: String = info["technique"]
 	var intensity := float(info["intensity"])
 	var label := punch_label(info)
+	# True when _on_hit has already shown and played this punch landing.
+	var early: bool = info.get("early", false)
 	total_punches += 1
 	if mode != Mode.PADS:
-		bag.hit(info)
-		sfx.play("bag", lerpf(-8.0, 0.0, intensity), randf_range(0.9, 1.1))
+		bag.hit(info, early)
+		if not early:
+			sfx.play("bag", lerpf(-8.0, 0.0, intensity), randf_range(0.9, 1.1))
 
 	if mode == Mode.FREE:
 		score += _tier(intensity)
@@ -192,7 +212,7 @@ func _on_strike(info: Dictionary) -> void:
 	if mode == Mode.PADS:
 		if state == State.PLAYING:
 			drill.on_strike(info)
-		else:
+		elif not early:
 			# Before the round starts you can warm up on the mitts.
 			trainer.hit(info)
 			sfx.play("pad", lerpf(-7.0, 0.0, intensity), randf_range(0.92, 1.08))
