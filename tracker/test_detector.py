@@ -22,7 +22,11 @@ POSES = {
     "side":      ((0.72, -0.48, -0.04), (0.46, -0.49, -0.02)),
     "overhead":  ((0.22, -1.08, -0.04), (0.21, -0.80, -0.02)),
     "scratch":   ((0.10, -0.74, -0.10), (0.30, -0.52, -0.06)),
+    # The arm pushed even further out than "straight", for a punch cut into two movements.
+    "long":      ((0.15, -0.50, -0.84), (0.17, -0.50, -0.46)),
 }
+
+CAMERA = 1.5  # how far the made-up camera is from the body, in metres
 
 
 def frame(left, right, shift=(0.0, 0.0, 0.0), hidden=()):
@@ -35,11 +39,34 @@ def frame(left, right, shift=(0.0, 0.0, 0.0), hidden=()):
     world[16], world[14] = (-rw[0], rw[1], rw[2]), (-re[0], re[1], re[2])
     world += np.array(shift)
     image = np.ones((33, 3))
-    image[:, 0] = 0.5 + world[:, 0] * 0.5
-    image[:, 1] = 0.6 + world[:, 1] * 0.5
+    # Changed on purpose: the made-up camera now has perspective, like a real one. It is
+    # CAMERA metres away, level with the hips, and things nearer to it look bigger. Before,
+    # depth was simply dropped, so a straight punch left the fist sitting over the shoulder
+    # in the picture. Training now picks the straight as the movement that takes the wrist
+    # away from its shoulder in the picture (pick_punch in training.py), which a real
+    # camera shows and the old flat picture could not.
+    bigger = CAMERA / (CAMERA + world[:, 2])
+    image[:, 0] = 0.5 + world[:, 0] * 0.5 * bigger
+    image[:, 1] = 0.6 + world[:, 1] * 0.5 * bigger
     for i in hidden:
         image[i, 2] = 0.0
     return world, image
+
+
+def towards_lens(pose, z):
+    """The same arm with the wrist slid along the line from where it is to the lens, until
+    it is at depth z. In the picture the wrist does not move at all."""
+    wrist = np.array(pose[0])
+    k = (CAMERA + z) / (CAMERA + wrist[2])
+    new_wrist = (wrist[0] * k, wrist[1] * k, z)
+    elbow = tuple((np.array(SHOULDER) + np.array(new_wrist)) / 2 + np.array([0.0, 0.03, 0.0]))
+    return new_wrist, elbow
+
+
+# The fist pushed dead at the lens from the guard: it does not move in the picture.
+POSES["poke"] = towards_lens(POSES["guard"], -0.62)
+# Half way between the guard and a straight, for a double jab that does not come all the way back.
+POSES["half"] = tuple(tuple((np.array(a) + np.array(b)) / 2) for a, b in zip(POSES["guard"], POSES["straight"]))
 
 
 def blend(a, b, k):
@@ -47,9 +74,10 @@ def blend(a, b, k):
     return tuple(tuple(np.array(pa) + k * (np.array(pb) - np.array(pa))) for pa, pb in zip(a, b))
 
 
-def play(steps, stance="orthodox", fps=30, shift_speed=(0.0, 0.0, 0.0), hide=None):
-    """steps: list of (seconds, left_pose_name, right_pose_name). Returns accepted punches and all strokes."""
-    clf = PunchClassifier(stance=stance)
+def play(steps, stance="orthodox", fps=30, shift_speed=(0.0, 0.0, 0.0), hide=None, **rules):
+    """steps: list of (seconds, left_pose_name, right_pose_name). Returns accepted punches and all strokes.
+    rules: any numbers in detector.RULES to change for this run."""
+    clf = PunchClassifier(stance=stance, **rules)
     clf.aspect = 1.0  # the made-up picture has the same scale both ways
     left, right = POSES[steps[0][1]], POSES[steps[0][2]]
     t, accepted, strokes = 0.0, [], []
@@ -69,8 +97,46 @@ def play(steps, stance="orthodox", fps=30, shift_speed=(0.0, 0.0, 0.0), hide=Non
     return accepted, strokes
 
 
+def play_hands(left, right, fps=30, **rules):
+    """Like play, but each hand has its own timetable, so one hand can start while the
+    other is still on its way back. left, right: lists of (start time, seconds, pose name).
+    Both hands begin in guard. Returns the accepted punches and all strokes."""
+    clf = PunchClassifier(**rules)
+    clf.aspect = 1.0
+
+    def place(moves, t):
+        now = POSES["guard"]
+        for start, seconds, name in moves:
+            if t >= start + seconds:
+                now = POSES[name]
+            elif t > start:
+                return blend(now, POSES[name], (t - start) / seconds)
+        return now
+
+    end = max(start + seconds for start, seconds, _ in left + right) + 0.4
+    accepted, strokes = [], []
+    for i in range(1, int(end * fps) + 1):
+        t = i / fps
+        world, image = frame(place(left, t), place(right, t))
+        for s in clf.update(world, image, t):
+            strokes.append(s)
+            if s["accepted"]:
+                accepted.append((s["hand"], s["technique"], s["lead"]))
+    return accepted, strokes
+
+
+def punch(start, pose, fast, back):
+    """One punch on a timetable for play_hands: out to the pose, then back to guard."""
+    return [(start, fast, pose), (start + fast, back, "guard")]
+
+
 REST = (0.4, "guard", "guard")
 FAST, BACK = 0.15, 0.22
+# How fast the made-up punches in the combination checks go out and come back (seconds).
+SPEEDS = [(fast, back) for fast in (0.10, 0.12, 0.15, 0.18) for back in (0.18, 0.22, 0.30)]
+# Every rule in detector._blocked switched off, to compare against.
+NO_RULES = {"other_hand_gap": 0, "drag_window": 0, "trip_window": 0}
+JAB, CROSS, LEAD_HOOK = ("left", "jab", True), ("right", "cross", False), ("left", "hook", True)
 
 
 def test_still_body_gives_nothing():
@@ -159,6 +225,104 @@ def test_jab_cross_hook_combination():
                    (FAST, "guard", "straight"), (BACK, "guard", "guard"),
                    (FAST, "hook", "guard"), (BACK, "guard", "guard"), REST])
     assert got == [("left", "jab", True), ("right", "cross", False), ("left", "hook", True)], got
+
+
+def test_both_hands_at_the_same_moment_is_one_punch():
+    # Rule 1 (other_hand_gap). Nobody lands both hands at once. On real recordings the
+    # second one was the other hand being thrown about as the shoulders turned.
+    steps = [REST, (FAST, "straight", "straight"), (BACK, "guard", "guard"), REST]
+    got, strokes = play(steps)
+    assert got == [("left", "jab", True)], got
+    assert any(s["reason"] == "other hand" for s in strokes), strokes
+    assert len(play(steps, other_hand_gap=0)[0]) == 2  # without the rule it counted twice
+
+
+def test_same_trip_rule_is_off_and_what_it_does_when_on():
+    # Rule 3 (trip_window) is switched off by default, see RULES in detector.py for why.
+    # The arm goes out, stalls for a moment and goes on. The second piece starts where the
+    # first one ended, not from the guard. With the rule on it is the same trip and counts
+    # once. With it off (the default) it counts twice.
+    steps = [REST, (0.1, "straight", "guard"), (0.1, "straight", "guard"), (0.1, "long", "guard"),
+             (BACK, "guard", "guard"), REST]
+    assert len(play(steps)[0]) == 2
+    got, strokes = play(steps, trip_window=0.3)
+    assert got == [("left", "jab", True)], got
+    assert any(s["reason"] == "same trip" for s in strokes), strokes
+
+
+def test_dragged_rule_is_off_and_what_it_would_refuse():
+    # Rule 2 (drag_window) is switched off by default. This shows why. A cross thrown dead
+    # at the lens does not move in the picture. Thrown straight after a jab it is a real
+    # punch, and the rule refuses it.
+    jab = [REST, (FAST, "straight", "guard"), (BACK, "guard", "guard")]
+    poke = [(FAST, "guard", "poke"), (BACK, "guard", "guard"), REST]
+    assert play(jab + poke)[0] == [("left", "jab", True), ("right", "cross", False)]
+    got, strokes = play(jab + poke, drag_window=0.5)
+    assert got == [("left", "jab", True)], got
+    assert any(s["reason"] == "dragged" for s in strokes), strokes
+    # Even switched on, it lets the same movement through on its own, or after a pause.
+    assert play([REST] + poke, drag_window=0.5)[0] == [("right", "cross", False)]
+    late = play(jab + [(0.3, "guard", "guard")] + poke, drag_window=0.5)[0]
+    assert late == [("left", "jab", True), ("right", "cross", False)], late
+
+
+# The next five checks throw combinations, which the real recordings do not contain. The
+# second hand starts while the first is still coming back. Each is tried at twelve punch
+# speeds. They are here because every rule in detector._blocked works by refusing a punch
+# that follows another one closely, and pad work is made of exactly that. If one of them
+# fails after a change to RULES, the change loses real punches in combinations.
+
+def test_jab_cross_at_any_gap_counts_both():
+    # The gap is the time from the jab landing to the cross landing. A fast real one-two
+    # has 0.2 to 0.3 seconds. 0.15 is faster than anyone throws it and is here as a margin.
+    for gap in (0.15, 0.2, 0.25, 0.35, 0.5):
+        for fast, back in SPEEDS:
+            got, strokes = play_hands(punch(0.5, "straight", fast, back), punch(0.5 + gap, "straight", fast, back))
+            assert got == [JAB, CROSS], (gap, fast, back, got, [s["reason"] for s in strokes])
+
+
+def test_jab_cross_lead_hook_counts_all_three():
+    for gap in (0.25, 0.35, 0.5):
+        for fast, back in SPEEDS:
+            # The jab comes back quickly enough to be home before the hook starts.
+            left = punch(0.5, "straight", fast, min(back, 2 * gap - 2 * fast)) + punch(0.5 + 2 * gap, "hook", fast, back)
+            got, strokes = play_hands(left, punch(0.5 + gap, "straight", fast, back))
+            assert got == [JAB, CROSS, LEAD_HOOK], (gap, fast, back, got, [s["reason"] for s in strokes])
+
+
+def test_cross_lead_hook_counts_both():
+    for gap in (0.25, 0.35, 0.5):
+        for fast, back in SPEEDS:
+            got, strokes = play_hands(punch(0.5 + gap, "hook", fast, back), punch(0.5, "straight", fast, back))
+            assert got == [CROSS, LEAD_HOOK], (gap, fast, back, got, [s["reason"] for s in strokes])
+
+
+def test_double_jab_with_full_return_counts_twice_at_any_speed():
+    for pause in (0.0, 0.1):
+        for fast, back in SPEEDS:
+            left = punch(0.5, "straight", fast, back) + punch(0.5 + fast + back + pause, "straight", fast, back)
+            got, strokes = play_hands(left, [])
+            assert got == [JAB, JAB], (pause, fast, back, got, [s["reason"] for s in strokes])
+
+
+def test_double_jab_with_half_return_is_no_worse_with_the_rules_on():
+    # The hand comes only half way back before the second jab. The detector itself often
+    # counts this once, with or without the rules (the second jab is short). That is an
+    # old limit and is not checked here. What is checked: the rules never lose a second
+    # jab that is found without them. Tried with the defaults and with rule 3 switched on,
+    # because rule 3 is the one that looks at how far the hand came back.
+    found = 0
+    for pause in (0.0, 0.07, 0.13):
+        for fast, back in SPEEDS:
+            left = [(0.5, fast, "straight"), (0.5 + fast, back / 2, "half"),
+                    (0.5 + fast + back / 2 + pause, fast, "straight"), (0.5 + 2 * fast + back / 2 + pause, back, "guard")]
+            for fps in (30, 60):
+                without, _ = play_hands(left, [], fps=fps, **NO_RULES)
+                for rules in ({}, {"trip_window": 0.3}):
+                    got, strokes = play_hands(left, [], fps=fps, **rules)
+                    assert got == without, (pause, fast, back, fps, rules, got, without, [s["reason"] for s in strokes])
+                found += without == [JAB, JAB]
+    assert found > 0  # it is found at least sometimes, so the comparison means something
 
 
 def test_whole_body_moving_is_not_a_punch():

@@ -246,7 +246,13 @@ def main():
         print(f"Using your trained model ({info.get('trained', '')}, tested accuracy {info.get('accuracy', 0) * 100:.0f}%).")
     else:
         classifier = PunchClassifier(stance=args.stance, threshold=args.threshold, angle=args.angle)
-        print("Using the written rules. Run  python record.py  to train it on your own punches.")
+        import learner
+        why = "" if args.rules else learner.why_no_model()
+        if why:
+            print(why)
+            print("Using the written rules until then.")
+        else:
+            print("Using the written rules. Run  python record.py  to train it on your own punches.")
     smoother = OneEuro()
     source = VideoFile(args.video) if args.video else Camera(args.camera, args.width, args.height, args.fps)
 

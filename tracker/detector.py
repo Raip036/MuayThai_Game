@@ -54,6 +54,45 @@ RULES = {
     "min_travel": 0.45,
     # Minimum time between two punches from the same hand (seconds).
     "cooldown": 0.18,
+    # The next five numbers stop one punch being counted twice. They are applied after the
+    # naming step, in _blocked. Every one of them works by refusing a punch that follows
+    # another one closely, which is also what the second punch of a combination does. The
+    # recordings hold single punches only, so the risk was checked two ways: made-up
+    # combinations (test_detector.py), and recorded single punches moved closer together
+    # in time. Only rule 1 is switched on.
+    #
+    # Rule 1, "other hand". Two hands cannot both land inside this time (seconds). When one
+    # hand punches, the shoulders turn and the other hand is thrown about at the same
+    # moment. In pad work a punch from the wrong hand fails the combination, so these
+    # matter. In the recordings such an extra came 0 to 0.10 s after the real punch.
+    # Risk: the second punch of a fast one-two. A real one lands 0.2 to 0.3 s after the
+    # first, but the two are not judged with the same delay, so the gap between the two
+    # reports can be about 0.07 s shorter. At 0.15 this rule refused some recorded crosses
+    # placed 0.2 and 0.25 s after a jab, and one real rear uppercut that came just after a
+    # false jab. At 0.08 it refused none of those and still removed 5 of the 6 extras that
+    # 0.15 removed. Do not raise it past 0.1. 0 switches it off.
+    "other_hand_gap": 0.08,
+    # Rule 2, "dragged". SWITCHED OFF (drag_window 0). For drag_window seconds after one
+    # hand lands, the other hand only counts if its wrist moved at least drag_move across
+    # the camera picture (picture shoulder widths). A cross thrown at the lens hardly moves
+    # in the picture, and with 0.5 s this rule refused about 1 in 10 recorded crosses
+    # placed 0.2 to 0.25 s after a jab. With the present model it removed 1 extra punch in
+    # 180. To try it again set drag_window to 0.5.
+    "drag_window": 0.0,
+    "drag_move": 0.2,
+    # Rule 3, "same trip". SWITCHED OFF (trip_window 0). One punch per trip from the guard:
+    # for trip_window seconds after a hand lands, its next punch must start at least
+    # trip_return of the way back to where the last one started (0.25 = a quarter of the
+    # way back). It catches one punch cut into two movements.
+    # Why it is off: "back" is measured as distance from where the last punch started, and
+    # a hook is loaded from a different place than a jab. At 0.6 s this rule refused about
+    # 1 in 6 recorded lead hooks placed 0.5 s after a jab. At 0.3 s it no longer did that,
+    # but it still refused a real hook whenever the model had just counted the hook's
+    # wind-up as a punch. Against that it removed 1 extra punch in 180, and the cooldown
+    # above already covers the first 0.18 s. A made-up double jab passes with it on. To
+    # try it again set trip_window to 0.3, not more.
+    "trip_window": 0.0,
+    "trip_return": 0.25,
     # An early "hit" is reported while the hand is still moving, as soon as it has reached
     # punch speed and gone this far (shoulder widths) towards the target. The game reacts
     # to the hit straight away. The punch is named a few frames later, when it is judged.
@@ -151,6 +190,8 @@ class _Hand:
     def __init__(self):
         self.last_accept = -1e9
         self.last_hit = -1e9
+        self.last_onset = None  # where this hand's last accepted punch started
+        self.last_travel = 0.0  # and how far it went
         self.rest = None  # where this hand sits when it is not moving
         self.reset()
 
@@ -390,11 +431,41 @@ class PunchClassifier:
         full = self.model.speed_ref if self.model is not None else 2.5 * self.rules["threshold"]
         return min(peak / full, 1.0)
 
+    def _other(self, name):
+        return self.hands["right" if name == "left" else "left"]
+
+    def _blocked(self, name, h, t):
+        """Says why a stroke cannot be a new punch whatever it looks like, or "" if it can.
+        The model judges each stroke on its own. These rules look at what happened just
+        before, and at what a body can do. The numbers, why each rule exists and what each
+        one risks are in RULES at the top of this file.
+
+        "other hand"  the other hand landed a moment ago. Nobody lands both hands at once.
+        "dragged"     the other hand landed recently and this wrist has hardly moved in the
+                      camera picture. Switched off by default.
+        "same trip"   this hand landed a moment ago and has not come a quarter of the way
+                      back since. Switched off by default."""
+        r = self.rules
+        since_other = t - self._other(name).last_accept
+        if since_other < r["other_hand_gap"]:
+            return "other hand"
+        if since_other < r["drag_window"]:
+            moved = float(np.linalg.norm(h.far_flat[:2] - h.onset_flat[:2]))
+            if moved < r["drag_move"]:
+                return "dragged"
+        if t - h.last_accept < r["trip_window"] and h.last_onset is not None:
+            still_out = float(np.linalg.norm(h.onset_pos - h.last_onset))
+            if still_out > (1.0 - r["trip_return"]) * h.last_travel:
+                return "same trip"
+        return ""
+
     def _early_hit(self, h, t):
         """True when a stroke in progress already looks like a punch landing: fast enough,
         far enough, and not going down, backwards, out to the side or home to the guard.
         It is a quick guess made before the hand has slowed, so it can be wrong. The full
-        judgement still happens in _finish."""
+        judgement still happens in _finish. The rules in _blocked are not applied here on
+        purpose: holding the hit back for them made it later and removed almost none of
+        the hits that are followed by a rejected stroke."""
         r = self.rules
         if h.peak < r["threshold"] or t - h.last_hit < r["cooldown"]:
             return False
@@ -499,7 +570,12 @@ class PunchClassifier:
         if t - h.last_accept < r["cooldown"]:
             stroke["reason"] = "cooldown"
             return stroke
+        blocked = self._blocked(name, h, t)
+        if blocked:
+            stroke["reason"] = blocked
+            return stroke
         h.last_accept = t
+        h.last_onset, h.last_travel = h.onset_pos, stroke["travel"]
         if kind == "straight":
             kind = "jab" if stroke["lead"] else "cross"
         stroke["technique"] = kind

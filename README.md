@@ -1,6 +1,6 @@
 # Muay Thai Simulator prototype
 
-A webcam watches the player, a Python program finds the body in each frame and decides when a punch has been thrown and which punch it was (jab, cross, hook or uppercut), and a Godot 4 game reacts to it. The game shows the player as a figure on the left and a heavy bag or a pad-holding coach on the right. It has four modes: Free bag, Hands, Techniques and Pads. Only punches are recognised so far. Kicks, knees and elbows are not implemented.
+A webcam watches the player, a Python program finds the body in each frame and decides when a punch has been thrown and which punch it was (jab, cross, hook or uppercut), and a Godot 4 game reacts to it. The game shows the player as a figure on the left and a heavy bag or a pad-holding coach on the right. It has four modes: Free bag, Hands, Techniques and Pads. Only punches are recognised so far. Kicks, knees and elbows are not implemented. There is also an optional training check-in, opened with C and off until the player turns it on, which is described in its own section.
 
 ## The pipeline
 
@@ -45,7 +45,7 @@ The tracker and the game are separate programs that share only the message forma
    python test_training.py
    python test_benchmark.py
    ```
-   The tests should end with "All 21 tests passed", "All 4 tests passed" and "All 9 tests passed". The requirements are `mediapipe`, `opencv-python` and `websockets`.
+   The tests should end with "All 29 tests passed", "All 4 tests passed" and "All 9 tests passed". The requirements are `mediapipe`, `opencv-python` and `websockets`.
 
 The body model files (`pose_landmarker_*.task`) and the hand model (`hand_landmarker.task`) sit next to `tracker.py`. The hand model is included. If it is missing, `python download_model.py hands` fetches it, and without it the tracker still runs but cannot measure fist size. The `full` and `lite` models are included. The `heavy` model is not, and is downloaded with `python download_model.py heavy`. If `full` or `lite` is missing, `python download_model.py` fetches them. If the model that was asked for is not there, the tracker uses one that is and says so.
 
@@ -55,8 +55,11 @@ The body model files (`pose_landmarker_*.task`) and the hand model (`hand_landma
 2. Open Godot, choose Import, select `godot/project.godot`, and press F5. The game opens full screen.
 3. Stand back until head and hips are in the camera picture. The tracker status at the top right of the game shows when frames are arriving.
 4. The game starts in Free bag. Throw punches and read the name it gives each one.
+5. Optional: press C for the training check-in. It is off until it is turned on there. See "Training check-in" below.
 
 Before judging how well it names punches, run `python record.py` once (about five minutes, with the tracker closed). It records a labelled session, trains the model on it and prints a score. Until then the tracker uses the written rules, which are not fitted to any one person or camera position.
+
+After updating the tracker code, run `python train.py` once. The model file name changed to `punch_model_v5.json`, and a model saved by an earlier version (`punch_model_v4.json`) is ignored. Until the model is rebuilt the tracker says so when it starts and uses the written rules. `train.py` rebuilds the model from the recordings in `tracker/training/recordings/`, which are all kept and used again. Nothing has to be recorded again.
 
 ### Keys in the game
 
@@ -70,7 +73,10 @@ Before judging how well it names punches, run `python record.py` once (about fiv
 | Z X | Lead uppercut, rear uppercut |
 | Left, Right | Slip left or right (hold the key), for testing without a camera |
 | F | Full screen on or off |
-| Esc | Quit |
+| C | Open the training check-in (when no round is running) |
+| Esc | Quit. While a check-in page is open it closes or cancels the page, and while a check-in session is running it stops the session. |
+
+The check-in pages have their own keys, listed under "Training check-in".
 
 ### Without a camera
 
@@ -89,7 +95,7 @@ To see a moving figure as well, run `python fake_sender.py` in place of the trac
 | `python tracker.py --rules --angle 30` | Written rules only: the camera is 30 degrees to the player's left (negative for right). |
 | `python tracker.py --camera 1` | Use a different camera. |
 | `python tracker.py --list-cameras` | Try cameras 0 to 5 and print the picture size and measured frame rate of each, then stop. |
-| `python tracker.py --no-hands` | Do not run the hand model. Faster, but no fist size. |
+| `python tracker.py --no-hands` | Do not run the hand model. Faster. Fist size is then not recorded. The model does not use it at present. |
 | `python tracker.py --fps 30` | Ask the camera for 30 frames a second (default 60). |
 | `python tracker.py --video clip.mp4` | Run on a recorded video in place of the webcam. |
 | `python tracker.py --no-window` | Do not show the camera window. |
@@ -124,13 +130,17 @@ Waiting until the hand slows costs a few frames, so the detector also makes a qu
 
 A judged stroke is thrown away without a trace if its peak speed was under 0.7 of the threshold. If the peak was under the threshold it is logged as rejected with the reason `slow`. Otherwise it goes to the naming step. An accepted punch from the same hand within 0.18 seconds of the last one is rejected as `cooldown`.
 
+One more check runs after the naming step, in `_blocked`. A punch from one hand is refused, with the reason `other hand`, if the other hand had a punch accepted less than 0.08 seconds before (`other_hand_gap`). When one hand punches, the shoulders turn and the other hand is thrown about at the same moment, and the model sometimes calls that a punch. In the two recordings most of the extra punches came from the hand that was not asked to punch, and about half of those came within 0.10 seconds of the real punch. In Pads a punch from the wrong hand fails the combination, so they matter. The window is short on purpose. The second punch of a fast one-two lands 0.2 to 0.3 seconds after the first, and the two are not always judged with the same delay, so the gap between the two reports can be about 0.07 seconds shorter than that. At 0.15 the check refused some real crosses in the combination trials described under "Known limits". At 0.08 it refused none.
+
+Two more checks of this kind are in the code and switched off. `dragged` refuses a hand whose wrist hardly moved in the picture for a while after the other hand landed (`drag_window`, `drag_move`). `same trip` refuses a second punch from a hand that has not come a quarter of the way back since its last one (`trip_window`, `trip_return`). Each removed 1 extra punch in 180 on the recordings. In the combination trials each also refused real punches: `dragged` refused crosses thrown towards the lens straight after a jab, and `same trip` refused lead hooks that followed a jab. They are off until a recording of real combinations shows they are safe. The early hit is not held back by any of these checks.
+
 A hand is only tracked while its wrist, elbow and shoulder all have a visibility of at least 0.3 and the wrist is inside the picture (with a 5% margin), because a point the model cannot see is a guess. If a hand is hidden for more than 0.12 seconds its state is cleared and it starts again from wherever it reappears, so a hand that vanishes and comes back somewhere else does not register as a fast movement.
 
 All of these numbers are in the `RULES` dictionary at the top of `detector.py`.
 
 ### Naming a punch
 
-There are two ways to name a stroke. The written rules work with no setup. The trained model replaces them once the player has recorded examples. `tracker.py` uses the model if `tracker/training/punch_model_v4.json` exists and `--rules` was not given.
+There are two ways to name a stroke. The written rules work with no setup. The trained model replaces them once the player has recorded examples. `tracker.py` uses the model if `tracker/training/punch_model_v5.json` exists and `--rules` was not given.
 
 In both cases the output is one of straight, hook, uppercut, an unnamed punch, or a rejection. A straight becomes a jab if it came from the lead hand and a cross if it came from the rear hand. The lead hand is the left for orthodox and the right for southpaw, set by `--stance`. Hooks and uppercuts are sent with a `lead` flag, so the game can tell a lead hook from a rear hook.
 
@@ -158,18 +168,22 @@ With the rules, intensity is the peak wrist speed divided by 2.5 times the thres
 
 The rules lean on depth, and depth is the least reliable thing one webcam gives. In the first real session recorded for this project, the jabs and the uppercuts both came out of the 3D estimate as roughly 90% upward movement with the elbow near 87 degrees, so no rule on those numbers could separate them. The model was given extra measurements that do not use depth at all, and it learns the player's own punches from the player's own camera position.
 
-Each finished stroke is described by 32 numbers, built in `features` in `learner.py`.
+Each finished stroke is described by 28 numbers, built in `features` in `learner.py`.
 
 | Count | Source | Features |
 | --- | --- | --- |
 | 15 | 3D estimate | Inward, up and forward movement and total travel (4). The same three directions as fractions of the travel (3). Elbow angle at the start, at the end, and the change (3). Where the wrist finished on the three axes (3). Peak speed and duration (2). |
 | 6 | Flat picture | How the wrist moved across the picture, inward and up (2). The forearm at the end of the stroke as an arrow from elbow to wrist, inward and up parts (2). The length of that arrow (1). How much the arrow shortened during the stroke (1). |
-| 5 | Looming | How much the hand grew in the picture, from the body model's three rough hand points (1). The body model's second, picture-based depth estimate for the wrist: its change and where it ended (2). Whether the hand model saw the fist at the start and during the stroke (1). How much the fist grew, from the hand model (1). |
+| 1 | Looming | How much the hand grew in the picture, from the body model's three rough hand points (1). |
 | 6 | Chosen from a real recording | How far the wrist was from its own shoulder in the picture at the start, and how much that changed (2). How much the elbow rose in the picture (1). How much the upper arm shortened in the picture (1). How far the punching shoulder turned towards the camera (1). How fast the elbow straightened (1). |
 
 The flat-picture features are measured in the camera image, in units of the shoulder width as it appears in the image. The forearm arrow carries most of the information. At the end of a straight the forearm points at the camera, so in the picture it looks short. At the end of an uppercut it points up. At the end of a hook it points across. These three cases are easy to tell apart in 2D even when the depth estimate is wrong. Because turning side on makes the shoulders look narrow, the image shoulder width used for scaling is the widest seen recently and decays slowly.
 
-The looming features exist because the player faces the camera, so a straight punch is almost all depth, and depth is what one webcam measures worst. Something coming at the lens looks bigger, and size in the picture needs no depth estimate. The body model gives only three rough points on each hand, so a second MediaPipe model, the Hand Landmarker, is run on every frame (`hands.py`). It gives 21 points on each hand. Each hand it finds is matched to the nearer of the body's two wrists. The size of the fist is the spread of five palm points (the wrist and the four knuckles at the base of the fingers), in picture shoulder widths. The fingertips are left out so that opening the hand does not change it. The feature is the log of the fist's biggest size during the stroke over its size at the start. A fast fist is blurred and the hand model often loses it, so a separate feature says whether the fist was seen. When it was not, the growth is set to 0. These features were added on 6 December 2026 and no recording made with them exists yet, so whether they help is not known.
+The looming feature exists because the player faces the camera, so a straight punch is almost all depth, and depth is what one webcam measures worst. Something coming at the lens looks bigger, and size in the picture needs no depth estimate. The body model gives three rough points on each hand, and the spread of those three is the feature.
+
+Four more looming measurements are taken and saved for every stroke but are not given to the model for now: the body model's second, picture-based depth estimate for the wrist (its change and where it ended), whether the hand model saw the fist, and how much the fist grew. For the fist a second MediaPipe model, the Hand Landmarker, is run on every frame (`hands.py`). It gives 21 points on each hand. Each hand it finds is matched to the nearer of the body's two wrists. The size of the fist is the spread of five palm points (the wrist and the four knuckles at the base of the fingers), in picture shoulder widths. The fingertips are left out so that opening the hand does not change it.
+
+They were taken out of the model because of what happened across two sessions. The first recording was made before these measurements existed, so it has 0 in every one of them. The second has real values. A model trained on the second session then learned to lean on them, and in the first session, where they are all 0, it rejected real punches: with these four in, it named 54 of the first session's 90 punches. With them out it names 75. On the session that has them, leaving them out changed the fair score from 76 to 77 of 90, which is no change. So a session without them broke a model trained with them, and they bought nothing where they were present. They are still measured and written to every recording and example, so they can be tried again when there are several recordings that all have them.
 
 The last six were added after the first timed recording of a real person. In that recording the 3D forward movement did not separate straight punches from other movements at all, while these did: a straight starts from the guard with the wrist close to its shoulder, the elbow lifts and the upper arm foreshortens as the arm goes out towards the lens, the punching shoulder turns forward, and the elbow straightens fast.
 
@@ -187,13 +201,13 @@ With a model in use, the direction rules in the table above are not applied. The
 
 The camera window asks for one punch type at a time, 15 of each by default, in this order: jab, cross, lead hook, rear hook, lead uppercut, rear uppercut. Each step starts with a 4 second countdown. The player throws one, returns to guard, waits for "Got it", and throws the next. The last step is 45 seconds of not punching, with prompts that change through the step: drop your hands and bring them back up, bounce and move around, scratch your head, reach out to the side and wave, move the guard around and feint.
 
-During recording the detector runs with a low threshold of 3.0 and no naming, so every fast movement is captured and the labels decide what it was. Only the hand that was asked for is looked at, so a stray movement of the other hand cannot be saved under the wrong label. One repetition usually produces three strokes: a small wind-up, the punch, and the return. When the hand has been quiet for 0.6 seconds the repetition is closed. The punch is then picked out by what that punch is by definition (`pick_punch` in `training.py`): for a straight, the stroke in which the elbow straightens most, for a hook, the one that goes furthest across the body, and for an uppercut, the one that goes furthest up. An earlier version picked the fastest stroke that went "towards the target", which failed on real data, because a jab aimed at a camera below shoulder height is seen as the hand going down. Every other stroke in the repetition, including the wind-up and the return, is saved with the label "none". This gives the model examples of the movements that always surround a punch and must not be counted as one. If no stroke fits the window shows "Missed that one, throw it again" and nothing is saved.
+During recording the detector runs with a low threshold of 3.0 and no naming, so every fast movement is captured and the labels decide what it was. Only the hand that was asked for is looked at, so a stray movement of the other hand cannot be saved under the wrong label. One repetition usually produces three strokes: a small wind-up, the punch, and the return. When the hand has been quiet for 0.6 seconds the repetition is closed. The punch is then picked out by what that punch is by definition (`pick_punch` in `training.py`): for a straight, the stroke that takes the wrist furthest away from its own shoulder in the flat picture (the hand leaving the guard, by at least 0.15 picture shoulder widths), for a hook, the one that goes furthest across the body, and for an uppercut, the one that goes furthest up. The straight used to be the stroke in which the 3D elbow angle opened most. The elbow angle comes from the 3D estimate, which is at its worst for an arm pointing at the camera, and it picked different movements in different sessions: the hand going out in one, a small second movement after the hand was already out in the other. The two sessions then disagreed about what a straight looks like, and a model trained on one could not name the straights of the other: 1 and 7 of the 30 straights in each session, against 24 and 20 now. The distance from wrist to shoulder is measured in the picture and picked the hand going out in both. It has one blind spot: a fist thrown exactly along the line from the shoulder to the lens stays over the shoulder in the picture, shows little growth in reach, and the repetition is missed. An even earlier version picked the fastest stroke that went "towards the target", which failed on real data, because a jab aimed at a camera below shoulder height is seen as the hand going down. Every other stroke in the repetition, including the wind-up and the return, is saved with the label "none". This gives the model examples of the movements that always surround a punch and must not be counted as one. If no stroke fits the window shows "Missed that one, throw it again" and nothing is saved.
 
 In the not-punching step every fast movement of either hand is saved as "none". This step should not be skipped. Without enough "none" examples the model has no way to learn what is not a punch, and `train` refuses to run with fewer than 5 of them.
 
-After recording, the examples are added to `tracker/training/examples_v4.csv` and the model is trained on everything in that file. Accuracy is measured by 5-fold cross-validation: the examples are dealt into five groups with each class spread evenly, and each group in turn is predicted by a model trained on the other four. The printed figure is therefore accuracy on examples the model had not seen. Below it is a table with one row for what was thrown and one column for what the model said, which shows exactly which pairs are confused. The final model is then trained on all examples and saved to `tracker/training/punch_model_v4.json`.
+After recording, the examples are added to `tracker/training/examples_v5.csv` and the model is trained on everything in that file. Accuracy is measured by 5-fold cross-validation: the examples are dealt into five groups with each class spread evenly, and each group in turn is predicted by a model trained on the other four. The printed figure is therefore accuracy on examples the model had not seen. Below it is a table with one row for what was thrown and one column for what the model said, which shows exactly which pairs are confused. The final model is then trained on all examples and saved to `tracker/training/punch_model_v5.json`.
 
-The `_v4` in both file names marks the current set of measurements. Training mode examples and models saved with an earlier set cannot be mixed in, so files without `_v4` are ignored. Recordings made by `record.py` do not have this problem. They hold the raw body points, so their examples are worked out again from scratch every time the model is trained. A recording made before the hand model was added has no hand points or picture-based depth. It can still be used: its strokes are marked as fist not seen.
+The `_v5` in both file names marks the current list of features and the current rule for picking the punch. Training mode examples and models saved by an earlier version cannot be mixed in, so files without `_v5` are ignored. The tracker and `train.py` say so when they find one. Recordings made by `record.py` do not have this problem. They hold the raw body points, so their examples are worked out again from scratch every time the model is trained. After an update, `python train.py` is all that is needed. A recording made before the hand model was added has no hand points or picture-based depth. It is used like any other, because the model does not look at those measurements.
 
 | Key in the training window | Use |
 | --- | --- |
@@ -207,9 +221,9 @@ The `_v4` in both file names marks the current set of measurements. Training mod
 | `python collect.py --free 60` | Longer not-punching step, in seconds |
 | `python collect.py --only "lead uppercut,rear uppercut,none"` | Record only some steps |
 | `python train.py` | Retrain from the saved examples and print the report again |
-| `python train.py --reset` | Delete the examples and the model |
+| `python train.py --reset` | Delete the training mode examples and the model. Recordings are kept. |
 
-Every session adds to the same file. Recording more helps when the table shows one punch type being confused with another or with "none": 20 more of that type with `--only`, thrown at different speeds, gives the model more of the variation it has to cover. `train.py` warns when a class has fewer than 10 examples. Recording more does not help when the camera has moved. The flat-picture features depend on the viewing angle, so examples from one camera position describe a different picture from another, and adding them together blurs both. If the camera moves, reset and record again. It also does not help if two punches are thrown so alike that their measurements overlap. The fix there is the camera position: chest height, level, and 30 to 45 degrees to one side, so that less of a straight punch is pure depth.
+Every session adds to the same file. Recording more helps when the table shows one punch type being confused with another or with "none": 20 more of that type with `--only`, thrown at different speeds, gives the model more of the variation it has to cover. `train.py` warns when a class has fewer than 10 examples. The flat-picture features depend on where the camera is, so a model that has seen one camera position knows only that picture. The answer is more sessions, not fewer: keep every recording, and add sessions from the positions the camera will really be in, so the model learns what stays the same between them. `python cross_session.py` shows whether that is working. Recording more does not help if two punches are thrown so alike that their measurements overlap.
 
 ### Recordings and the benchmark
 
@@ -225,8 +239,12 @@ Testing by punching live and watching the screen cannot be compared from one day
 | `python benchmark.py --rules` | Score the written rules |
 | `python benchmark.py --fair` | Score a trained model on punches it has not seen |
 | `python benchmark.py --threshold 5` | Try a different speed threshold |
+| `python cross_session.py` | For every recording: train on all the other recordings and test on this one |
+| `python cross_session.py --pairs` | Train on one recording only and test on one other, for every pair |
 
 A model scored on the same punches it learned from looks better than it is. `--fair` avoids that: it trains on the odd-numbered repetitions of a recording and tests on the even ones, then the other way round, and adds the two results. `record.py` prints this fair score at the end of each session. `benchmark.py` says so when the model in use has learned from the recording it is scoring.
+
+The fair score still flatters the model in one way. Both halves come from the same session: same camera position, same distance, same light, same clothes. `python cross_session.py` removes that. It needs at least two recordings. For each one it trains on all the others and tests on that one, so the model is scored on a session it has never seen, and prints the same table. This is the number that answers "I recorded yesterday, will it work today?". The fair score cannot answer that. With the two sessions recorded so far the earlier version scored 71 and 70 of 90 on the fair test and 45 and 59 across sessions, and nothing in the fair score gave that away.
 
 `train.py` learns from recordings as well as from training mode. For each punch window it replays the recording, picks the punch out of the asked hand's movements with the same `pick_punch` rule training mode uses, and saves everything else in the window as "none": that hand's wind-up and return, and anything the other hand did. One recording session therefore both trains the model and tests it, and `record.py` can be used in place of `collect.py`.
 
@@ -282,7 +300,7 @@ The fields `player_id`, `action_name`, `confidence`, `intensity` and `timestamp_
 
 #### The screen
 
-There are two things on screen. The player's figure fills the left half. The right half holds the heavy bag in Free bag, Hands and Techniques, and the coach in Pads. A thin vertical line separates the two halves. One line of plain text runs along the top: the four mode names with the current one underlined, and on the right the time left, the score and the tracker status. In Free bag, which has no timer, the number of punches thrown takes the place of the time. The tracker status reads "Tracker 30 fps" with the rate at which poses are arriving, or "No tracker, keys work". A line of key hints is shown at the bottom when no round is running, which in Free bag is always. In Pads it also shows the difficulty. There are no side panels.
+There are two things on screen. The player's figure fills the left half. The right half holds the heavy bag in Free bag, Hands and Techniques, and the coach in Pads. A thin vertical line separates the two halves. One line of plain text runs along the top: the four mode names with the current one underlined, and on the right the time left, the score and the tracker status. In Free bag, which has no timer, the number of punches thrown takes the place of the time. The tracker status reads "Tracker 30 fps" with the rate at which poses are arriving, or "No tracker, keys work". A line of key hints is shown at the bottom when no round is running, which in Free bag is always. In Pads it also shows the difficulty. There are no side panels. A check-in page is written as plain text in the right half, in place of the bag or the coach, and the key hints at the bottom are replaced by the page's own.
 
 Hands and Techniques show the thing to throw as plain text above the bag, in the colour of the hand to use, with a line under it that shortens as the time to answer runs out. Under that, a short message appears for 0.8 seconds after a mistake: "Wrong hand" in Hands, "That was a jab" (with the name of the punch that was thrown) in Techniques, "Too slow" when the time runs out, and "Not clear, throw it again" when the tracker could not name the punch. Free bag shows the name of the last punch above the bag for one second. In Pads the coach's speech bubble carries the call and his comments, and the mitt he holds up shows what to throw. When a round ends the bag or the coach is hidden and the summary is written in their place as plain text: the score, then accuracy and average reaction time, or in Pads the combinations done and failed, clean strikes and slips made.
 
@@ -342,25 +360,179 @@ Sounds are synthesised in code by `sfx.gd` when the game starts, so the project 
 
 Holding the left or right arrow key stands in for moving the head, so pad mode can be tested from the keyboard.
 
+### Training check-in
+
+The training check-in is an optional page for players who use a weight-loss or diabetes injection (the GLP-1 medicines, such as semaglutide or tirzepatide). Before training, the player answers seven questions about how they feel today, and a small table of rules suggests a session of rounds and rests, a rest day, or a message to speak to a pharmacist or GP. A suggested session then runs by itself on timers, so the player can stand back from the computer.
+
+It is off until the player turns it on. Nothing about it appears in the game except "C check-in" in the key hints, and a player who never presses C is never asked anything. `planner_rules.gd` holds the questions, the rules and the wording of the first page and of every suggestion and tip. `pages.gd` shows the pages, `session.gd` runs the session and writes the log, and `store.gd` reads and writes the two files.
+
+#### How to use it
+
+1. Start the game as usual. No tracker is needed to look at the pages.
+2. Press C when no round is running. In Hands, Techniques and Pads that means before a round or after one. In Free bag it works at any time.
+3. The first time, a page explains what the check-in is. Press Enter to turn it on, or Esc to close the page and leave it off.
+4. The check-in page opens with three choices. "Start check-in" is already underlined. Press Enter.
+5. Answer the seven questions. Press the number next to an answer, or move with Up and Down and press Enter. Nothing is underlined at first, so Enter alone cannot answer for you. Backspace goes back one question. Esc cancels, and the answers given so far are thrown away.
+6. Read the suggestion. It is one of: today's session, a session a bit easier, a session kept light, "Rest today", or "Please do not train today" with who to speak to. Up to two tips are shown under it.
+7. If a session is suggested, press Enter to start it, or Esc to close the page and play freely. A rest day and the "Please do not train today" page cannot be started. Enter does nothing on them and Esc closes them.
+8. A session starts with a "Get ready" page that counts down 5 seconds. Then each round is played, with a rest page between rounds that counts down and shows the score of the round just played. The top line shows "Session", the round number and the mode in place of the mode names. The bell rings at the start and end of every round.
+9. During a rest, Space skips the rest of it. At any point Esc stops the session. A round that is stopped is still counted, as not completed.
+10. The last page shows the total score and how many rounds were completed. Enter or Esc closes it, and the game goes back to the mode and pad difficulty it had before the session.
+
+Pressing C again later opens the check-in page directly. From there the check-in can be turned off again, which brings back the first page the next time C is pressed. Turning it off does not delete the history.
+
+#### Keys on each page
+
+While a check-in page is open or a session is running, Tab and 1 2 3 do nothing, Space only skips a rest, and Esc closes the page or stops the session. Esc does not quit the game there. F still switches full screen. The punch keys and the tracker only work during the rounds of a session.
+
+| Page | Keys |
+| --- | --- |
+| First page (turn on) | Enter turns the check-in on. Esc closes. |
+| Check-in page | Up and Down move. Enter chooses. Esc closes. After choosing "Delete my history": Enter deletes, Esc keeps. |
+| Question | 1 to 4 answer (as many numbers as there are answers). Up and Down move, Enter answers with the underlined one. Backspace goes back. Esc cancels. |
+| Suggestion with a session | Enter starts the session. Esc closes and returns to ordinary play. |
+| Rest day, or "Please do not train today" | Esc closes. |
+| Get ready | Esc stops the session. |
+| Round | Punch keys and arrow keys as usual. Esc stops the session. |
+| Rest | Space skips the rest. Esc stops the session. |
+| Last page | Enter or Esc closes. |
+
+#### The questions
+
+| No. | Question | Answers, best first |
+| --- | --- | --- |
+| 1 | Do you have any of these today? Severe tummy pain that will not go away. Being sick so much you cannot keep drinks down. Fainting, or dizziness that does not ease. A sudden change in your eyesight. Feeling shaky, sweaty and confused. | None of these. Yes, one or more. |
+| 2 | How is your energy? | Good. OK. Low. Wiped out. |
+| 3 | Do you feel sick? | No. A bit. Yes, or I have been sick today. |
+| 4 | Do you feel dizzy or light-headed? | No. A little. Yes. |
+| 5 | Have you eaten in the last 4 hours? | Yes. No. |
+| 6 | Have you had plenty to drink today? | Yes. Not much. |
+| 7 | Did you start your injection, or go up a dose, in the last 2 weeks? | No. Yes. |
+
+Six of the answers are "caution flags", the mild problems: low energy, feeling a bit sick, a little dizzy, not eaten, not had much to drink, and "yes" to question 7. The serious answers (a warning sign, being sick, dizzy, wiped out) are not flags. They are dealt with by rules R1 and R2 before the flags are counted.
+
+#### The rules
+
+The first rule that matches wins. This table is the `RULES` constant in `planner_rules.gd`. The "usual level" is the pad difficulty that was set when the check-in was answered (medium unless changed with 1 2 3).
+
+| Rule | When | Outcome | Basis |
+| --- | --- | --- | --- |
+| R1 | Any warning sign | No session. The page says to speak to a pharmacist or GP, or call NHS 111, and to call 999 in an emergency. | Evidence-based |
+| R2 | Has been sick or feels very sick, or is dizzy, or is wiped out | Rest: no session today | Cautious default |
+| R3 | Four or more caution flags | Rest: no session today | Cautious default |
+| R4 | Two or three caution flags, or a little dizzy | Light: 3 rounds of 30 seconds on the heavy bag, 60 seconds rest | Design choice |
+| R5 | Exactly one caution flag | Easier: 4 rounds of 60 seconds on the pads, one level easier, 45 seconds rest | Cautious default |
+| R6 | No caution flags | Standard: 6 rounds of 60 seconds on the pads at the usual level, 30 seconds rest | Design choice |
+
+A little dizzy gives the light session even when it is the only flag, because pad work asks for slips. In R5 a player who is already on easy stays on easy, and the page says "at the easiest level". The heavy bag rounds of the light session are Free bag with a timer: no prompts, every punch counts.
+
+At most two tips are shown, taken in this order. This table is the `PROMPT_RULES` constant with the sentences from the `PROMPT_` constants.
+
+| Tip | When | What the player reads | Basis |
+| --- | --- | --- | --- |
+| P1 | Not had much to drink, or feels sick, or started or went up in the last 2 weeks. Never with a warning sign. | "Have a drink first and keep one nearby." On a rest day: "Sip water through the day." | Evidence-based |
+| P2 | Not eaten in the last 4 hours, and there is a session | "Eat something small before you start." | Cautious default |
+| P3 | Standard or easier session | "Aim for strength exercises on two days this week." | Evidence-based (general) |
+| P4 | Any session with rounds | "Have some protein with your next meal." | Evidence-based (consensus) |
+
+The tips are shown on the suggestion page. The first is repeated on the "Get ready" page and the second on the rest pages. The protein tip is shown on the last page if no earlier page of the session showed it. With a warning sign no tip is shown at all, so that nothing on the page reads as advice about the warning sign.
+
+Of the 576 possible sets of answers, 288 give R1, 192 give R2, 28 give R3, 57 give R4, 9 give R5 and 2 give R6. `test_planner.gd` prints this table.
+
+#### What the rules are based on
+
+The check-in asks how the player feels and never asks when they inject. The header of `planner_rules.gd` gives the reason: no published evidence was found for a day-by-day pattern after an injection, so a calendar would have been invented. Each rule is marked with one of three labels. "Evidence-based" means a published source says it, and the sources named in that header are the MHRA guidance on GLP-1 medicines, the Wegovy and Mounjaro product information, the NHS pages on dehydration and low blood sugar, the UK Chief Medical Officers' physical activity guidelines and the 2025 joint advisory on nutrition with GLP-1 therapy. They cover the warning signs in question 1, the drink, strength and protein tips, and the fact that side effects are more likely when starting or going up, which is why question 7 exists. "Cautious default" means no source gives a number, so the rule errs towards doing less. "Design choice" means it was picked to fit the game, with no health claim behind it. The round counts, round lengths and rest lengths have no published basis. Only the direction is supported: feel worse, do less. The check-in has not been tested with people who use these medicines and has not been reviewed by a clinician.
+
+#### What is stored and where
+
+Two plain text files are written, and only on this computer. `store.gd` has no network code.
+
+| File | Contents | Written when |
+| --- | --- | --- |
+| `settings.json` | Whether the check-in is turned on, and the date it was last turned on | The check-in is turned on or off |
+| `sessions.jsonl` | One line of JSON for each snapshot of a check-in: the seven answers, the suggestion, each round played and how it ended | The player leaves the suggestion page, after every round, and when the session ends |
+
+Nothing is written while the questions are being answered, so a cancelled check-in leaves no trace. A session is written again after each round with the same `id`, and a reader keeps the last line for each `id` (`load_sessions` in `store.gd` does this). A session that is cut short therefore still has a true record. Each record says how it ended in `ended_by`: `finished`, `stopped` (Esc during the session), `declined` (Esc on a suggested session), `rest`, `see_professional`, or `quit` (the window was closed part way through).
+
+The files are in Godot's user data folder, `user://`. The project does not set a custom folder, so for this project (named "Muay Thai Prototype" in `project.godot`) it is:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/Godot/app_userdata/Muay Thai Prototype/` |
+| Windows | `%APPDATA%\Godot\app_userdata\Muay Thai Prototype\` |
+| Linux | `~/.local/share/godot/app_userdata/Muay Thai Prototype/` |
+
+The check-in page also shows the folder in full. Godot keeps its own `logs` and `shader_cache` folders in the same place.
+
+One line of `sessions.jsonl`, from a light session that was played to the end with no punches thrown:
+
+```json
+{"accepted":true,"answers":{"dizzy":"none","dose_up":"no","drunk":"yes","eaten":"yes","energy":"low","nausea":"bit","warning":"none"},"ended":"2026-12-07T17:15:47","ended_by":"finished","id":"2026-12-07T17:15:20-266","plan":{"kind":"light","prompts":["Have a drink first and keep one nearby.","Have some protein with your next meal."],"rest_seconds":60,"rounds":[{"level":0,"mode":"free","seconds":30},{"level":0,"mode":"free","seconds":30},{"level":0,"mode":"free","seconds":30}],"rule":"R4"},"rounds":[{"completed":true,"level":0,"mode":"free","score":0,"seconds_done":30,"seconds_planned":30},{"completed":true,"level":0,"mode":"free","score":0,"seconds_done":30,"seconds_planned":30},{"completed":true,"level":0,"mode":"free","score":0,"seconds_done":30,"seconds_planned":30}],"rounds_completed":3,"score":0,"started":"2026-12-07T17:15:20","v":1}
+```
+
+To delete the history, press C, move down to "Delete my history", press Enter, and press Enter again when asked. That removes `sessions.jsonl`. `settings.json` stays, because it only says whether the check-in is on. Both files can also be deleted by hand from the folder above, with the game closed.
+
+#### What it is not
+
+It is not a medical product and it gives no medical advice. It knows nothing about the player beyond the seven answers of the day. It never asks about and never advises on dose amounts, when a medicine is taken, or changing a medicine. The one question that mentions a dose is a yes or no question whose "yes" can only make the session easier. It does not try to say what is wrong with the player. With a warning sign it does one thing: it says who to speak to. The rules for wording are written at the top of `planner_rules.gd`, with the reason for them: as that header puts it, UK medical device guidance counts software with a medical purpose as a medical device, and a disclaimer does not undo that.
+
+#### Tests
+
+The rules and the storage have their own tests, which run without a window, a tracker or a camera. From the project root, where `godot` stands for the Godot 4 program:
+
+```
+godot --headless --path godot --script res://tests/test_planner.gd
+godot --headless --path godot --script res://tests/test_store.gd
+```
+
+They should end with "All 26 tests passed" and "All 12 tests passed". The exit code is the number of failures. If Godot has never opened the project and the scripts are not found, run `godot --headless --path godot --import` once first.
+
+`test_planner.gd` checks `planner_rules.gd`. The table is small enough to check every one of the 576 combinations of answers and not a sample. It proves that there are exactly 576, that every one gives a complete plan, that a warning sign gives R1 whatever the other answers are, that every rule is reached, and that the rounds, levels and rests of each kind of plan are the ones in the table above. The most important check is that a worse answer never gives a harder session: for every combination, every question and every worse answer to that question, the new plan is no harder than the old one. It also checks that there are never more than two tips, that the `RULES` and `PROMPT_RULES` tables describe every rule the code applies, and the wording: no sentence in `planner_rules.gd` that the player can read contains a banned word (`BANNED_WORDS`, with question 7 and one line of the first page as the only named exceptions), an exclamation mark, an em dash or an en dash. The wording check covers the sentences in `planner_rules.gd` only. The key hints and headings written in `pages.gd` and `session.gd` were checked by reading them.
+
+`test_store.gd` checks `store.gd`: defaults when there is no file, saving and loading, numbers coming back from JSON as whole numbers where they should, a damaged settings file or a damaged line being survived, the last snapshot of each session being the one kept, appending not wiping earlier lines, and deleting. It works in a temporary folder inside `user://` and removes it at the end, so it does not touch real settings or history.
+
+#### Test arguments
+
+These go after `--` on the Godot command line, like `--mode=` and `--autostart`. They are for demonstrations, screenshots and automatic runs.
+
+| Argument | Use |
+| --- | --- |
+| `--data-dir=<folder>` | Read and write `settings.json` and `sessions.jsonl` in this folder and not in `user://`. Use it for any demonstration, so real history is not touched. |
+| `--checkin=<answers>` | Skip the pages and run a check-in with these answers. A session is started at once. A rest day or a warning sign is logged and nothing starts. |
+| `--page=<name>` | Open one page for a screenshot: `optin`, `home`, `question1` to `question7`, or `plan:<answers>`. The page is a preview and cannot save, delete or start anything. |
+| `--fast` | Run the game clock 8 times faster. |
+| `--quit-when-done` | Quit when the session reaches its last page, or at once if there is no session to run. |
+| `--mode=hands`, `--mode=techniques`, `--mode=pads` | Start in that mode. |
+| `--autostart` | Start a round at once (not in Free bag). |
+
+`<answers>` is the seven answers in question order, separated by commas, using these words: `none` or `yes`, then `good`, `ok`, `low` or `wiped`, then `none`, `bit` or `bad`, then `none`, `little` or `yes`, then `yes` or `no`, then `yes` or `little`, then `no` or `yes`. For example, a standard session played at 8 times speed with a throwaway data folder:
+
+```
+godot --path godot -- --data-dir=/tmp/checkin_demo --checkin=none,good,none,none,yes,yes,no --fast --quit-when-done
+```
+
+When a check-in ends, a line starting `SESSION RESULT` is printed to Godot's output, for example `SESSION RESULT: kind=standard rule=R6 rounds=6/6 score=0 ended_by=finished`. Every round of a session also prints its usual `ROUND RESULT` line.
+
 ## File map
 
 | File | Purpose |
 | --- | --- |
 | `tracker/tracker.py` | Main program. Camera thread, body model, smoothing, detection, sending, camera window, session log. |
 | `tracker/detector.py` | Stroke detection for each hand, the written naming rules (`classify`) and all their numbers (`RULES`). |
-| `tracker/learner.py` | The trained model: the 32 features, softmax regression, cross-validation, and `PunchModel` with its cut-offs. |
+| `tracker/learner.py` | The trained model: the 28 features, softmax regression, cross-validation, and `PunchModel` with its cut-offs. |
 | `tracker/training.py` | Logic of training mode: the plan of steps, labelling one repetition, saving examples, training and the printed report. |
 | `tracker/collect.py` | Runs training mode with the camera and a prompt window. |
 | `tracker/train.py` | Retrains from training mode examples and from recordings. `--reset` deletes the examples and the model. |
 | `tracker/record.py` | Records a labelled session of raw body points with the camera, then retrains and prints a fair score. |
 | `tracker/benchmark.py` | Replays recordings through the detector and prints the score table and delays. |
+| `tracker/cross_session.py` | Trains on some recordings and scores on another one, to show how well the model carries to a session it has not seen. |
 | `tracker/recordings.py` | Logic behind both: the timed session, saving and loading, replay, scoring, the fair split, examples from a recording. |
 | `tracker/filters.py` | One Euro filter. |
 | `tracker/events.py` | WebSocket server and the three message formats. |
 | `tracker/fake_sender.py` | Stand-in for the tracker: a fake figure and typed or random punches. |
 | `tracker/download_model.py` | Downloads missing body and hand model files. |
 | `tracker/hands.py` | Runs the hand model, matches each hand to a wrist, and measures fist size. |
-| `tracker/test_detector.py` | 21 checks of detection and the written rules, using made-up movements. |
+| `tracker/test_detector.py` | 29 checks of detection and the written rules, using made-up movements. |
 | `tracker/test_training.py` | 4 checks of training mode, using a simulated person. |
 | `tracker/test_benchmark.py` | 9 checks of the recorder, replay, scoring, the fair split and the early hit, using a simulated person. |
 | `tracker/requirements.txt` | Python packages needed. |
@@ -368,23 +540,32 @@ Holding the left or right arrow key stands in for moving the head, so pad mode c
 | `tracker/hand_landmarker.task` | MediaPipe hand model, included. |
 | `tracker/logs/` | Created when the tracker runs. One CSV for each session with every fast movement, whether it had an early hit, and the frame rate and body model time when it happened. |
 | `tracker/training/recordings/` | Created by `record.py`. One `.npz` file for each recorded session. |
-| `tracker/training/` | Created by training mode. `examples_v4.csv` and `punch_model_v4.json`. |
+| `tracker/training/` | Created by training mode. `examples_v5.csv` and `punch_model_v5.json`. |
 | `godot/project.godot` | Godot project settings: 1280 by 720 canvas scaled to the window, full screen, `PoseReceiver` as a global. |
 | `godot/main.tscn` | The one scene. It attaches the scripts below to nodes. |
-| `godot/main.gd` | Modes, keys, round timer, prompts and scoring for the three bag modes. |
+| `godot/main.gd` | Modes, keys, round timer, prompts and scoring for the three bag modes. Sends keys to the check-in while it is open and plays the rounds of a session. |
 | `godot/pose_receiver.gd` | WebSocket client. Turns messages into `pose` and `strike` signals. Holds `URL`. |
 | `godot/skeleton.gd` | Draws the player's figure. Smoothing, framing, head position and the slip warning. |
 | `godot/bag.gd` | The heavy bag and its four springs. |
 | `godot/pad_drill.gd` | Pad mode rules: combinations, levels, judging strikes and slips, the coach's lines. |
 | `godot/trainer.gd` | Draws and animates the coach, his mitts and his speech bubble. |
-| `godot/hud.gd` | The text on screen: top line, prompts, key hints, round summary. |
+| `godot/hud.gd` | The text on screen: top line, prompts, key hints, round summary, and the check-in pages. |
 | `godot/sfx.gd` | Makes and plays the sounds. |
+| `godot/planner_rules.gd` | Training check-in: the seven questions, the rules R1 to R6, the tips and the wording of the first page and the suggestions. Constants and pure functions only. |
+| `godot/pages.gd` | Training check-in: which page is open, what it says and what each key does on it. |
+| `godot/session.gd` | Training check-in: runs an accepted session (get ready, rounds, rests, last page) and writes the log. |
+| `godot/store.gd` | Training check-in: reads and writes `settings.json` and `sessions.jsonl` in the user data folder. |
+| `godot/tests/test_planner.gd` | 26 checks of the rules over all 576 combinations of answers, and of the wording. |
+| `godot/tests/test_store.gd` | 12 checks of saving, loading and deleting. |
 
 ## Tuning
 
 | What to change | Where |
 | --- | --- |
 | How fast, how far and how long a movement must be to count, visibility and gap limits, and every number in the written rules | `RULES` in `tracker/detector.py` |
+| How close together two hands may land. A punch is refused if the other hand landed less than this many seconds before. Now 0.08. Do not raise it past 0.1: at 0.15 it refused real crosses in a fast jab cross. 0 switches it off. | `other_hand_gap` in `RULES` |
+| The "dragged" check, switched off. For `drag_window` seconds after one hand lands, the other only counts if its wrist moved `drag_move` (0.2) picture shoulder widths. Now 0, which is off. It was tried at 0.5 and refused real crosses. | `drag_window`, `drag_move` in `RULES` |
+| The "same trip" check, switched off. For `trip_window` seconds after a hand lands, its next punch must start `trip_return` (0.25) of the way back. Now 0, which is off. To try it use 0.3, not more: at 0.6 it refused lead hooks that followed a jab. | `trip_window`, `trip_return` in `RULES` |
 | When the model rejects a movement (0.3) or sends it unnamed (0.55) | `PunchModel.predict` in `tracker/learner.py` |
 | How the personal threshold and full-power speed are set from examples | The end of `train` in `tracker/training.py` |
 | Recording speed limit, quiet time and countdown in training mode | `MIN_SPEED`, `QUIET`, `COUNTDOWN` in `tracker/training.py` |
@@ -393,6 +574,8 @@ Holding the left or right arrow key stands in for moving the head, so pad mode c
 | How far the head must move for a slip | `SLIP_NEEDED` in `godot/pad_drill.gd` |
 | Round lengths and prompt times | `ROUND_SECONDS`, `PADS_ROUND_SECONDS` and `_next_prompt` in `godot/main.gd` |
 | How the bag reacts to each punch | `hit` and the spring constants in `godot/bag.gd` |
+| Check-in questions, rules, and the rounds and rests of each suggested session | `QUESTIONS`, `_match_rule` and `_session_for` in `godot/planner_rules.gd`. Keep `RULES` in step and run `tests/test_planner.gd`. |
+| Length of the "Get ready" countdown before a session | `GET_READY_SECONDS` in `godot/session.gd` |
 
 Every fast movement is saved in `tracker/logs/`, including the rejected ones, with the result, the reason, and the measurements (peak speed, travel, inward, up, forward, elbow angles, threshold). With the written rules in use, the log shows which number to change:
 
@@ -420,20 +603,24 @@ Run these in Free bag and write down the counts. They are the evaluation data th
 6. Combinations. Jab cross, jab cross hook, double jab. Check every punch registers.
 7. Rounds. Play three Techniques rounds and note accuracy and reaction time.
 8. Slips. In Pads on easy, count slips made out of slips asked for, and note any that were judged wrongly in either direction.
+9. Check-in, off by default. With no `settings.json` in the user data folder, play each mode without pressing C and confirm nothing about the check-in appears except the key hint. Press C, then Esc, and confirm no file was written.
+10. Check-in, each outcome. Turn it on and go through the questions five times to reach a standard, an easier and a light session, a rest day and the warning sign page. Confirm Enter does nothing on the last two. Play one session to the end and stop another with Esc, then open `sessions.jsonl` and check that each line matches what happened.
+11. Check-in, leaving. During a session confirm that Tab, 1 2 3 and C do nothing, that Esc stops the session and does not quit, and that after the last page the game is back in the mode and difficulty it had before and an ordinary round starts with Space. Close the window in the middle of a round and check that the last line of the log says `quit`.
+12. Check-in, deleting. Use "Delete my history" and confirm `sessions.jsonl` is gone. Turn the check-in off, press C and confirm the first page is shown again.
 
 ## Known limits and what has been tested
 
 ### What has been tested
 
-`test_detector.py` has 21 checks, `test_training.py` has 4 and `test_benchmark.py` has 9. All pass. They use made-up movements between fixed arm positions, not real people. The detector checks cover a still body, the six punches, a southpaw swap, a double jab, a three-punch combination, seven kinds of movement that must not count (dropping a hand, moving it to the side, raising an arm, scratching the head, pulling the hand back, a slow reach, the whole body moving), a hand that is hidden and reappears elsewhere, frame rates of 20 and 60 a second, and a made-up hand that grows as the fist comes forward. The training check has a simulated person follow a whole session with random variation and shaky tracking, trains on the result, and then tests on new simulated punches. In the current run cross-validation gives 99% on 260 simulated examples, 120 of 120 new punches are named correctly, and 120 movements that are not punches give 0 false punches. The benchmark checks have a simulated person follow a timed recording session, then save, load, replay and score it. On that recording the written rules register and correctly name all 36 punches, 24 of the 36 get an early hit (none of the 12 uppercuts, as explained above), there are no false punches in 20 seconds of other movement, and 3 early hits in that time are followed by a rejected stroke. Simulated data is far cleaner than a real person, so all of this shows that the recording, labelling, training and scoring code works and nothing more.
+`test_detector.py` has 29 checks, `test_training.py` has 4 and `test_benchmark.py` has 9. All pass. They use made-up movements between fixed arm positions, not real people. The detector checks cover a still body, the six punches, a southpaw swap, a double jab, a three-punch combination, both hands moving at the same moment, a punch cut into two movements, five made-up combinations each thrown at twelve speeds (jab cross with 0.15 to 0.5 seconds between the two landing, jab cross lead hook, cross lead hook, a double jab with a full return and with a half return), seven kinds of movement that must not count (dropping a hand, moving it to the side, raising an arm, scratching the head, pulling the hand back, a slow reach, the whole body moving), a hand that is hidden and reappears elsewhere, frame rates of 20 and 60 a second, and a made-up hand that grows as the fist comes forward. The made-up camera has perspective, so a straight punch moves in the picture as it does for a real camera. The training check has a simulated person follow a whole session with random variation and shaky tracking, trains on the result, and then tests on new simulated punches. In the current run cross-validation gives 99% on 260 simulated examples, 120 of 120 new punches are named correctly, and 120 movements that are not punches give 0 false punches. The benchmark checks have a simulated person follow a timed recording session, then save, load, replay and score it. On that recording the written rules register and correctly name all 36 punches, 24 of the 36 get an early hit (none of the 12 uppercuts, as explained above), there are no false punches in 20 seconds of other movement, and 3 early hits in that time are followed by a rejected stroke. Simulated data is far cleaner than a real person, so all of this shows that the recording, labelling, training and scoring code works and nothing more.
 
 On a real video of a person jumping without punching, the first version of the detector gave 11 false punches and the current one gives 0. This is the only result on real footage of the written rules, and it contains no punches.
 
-Two real sessions have been recorded, both by the project's owner with a laptop camera, facing it square on.
+Three real sessions have been recorded, all by the project's owner with a laptop camera, facing it square on.
 
 The first was a training mode session, made before the flat-picture features existed. It scored 78% in cross-validation. The jabs and uppercuts both measured as roughly 90% upward movement with the elbow near 87 degrees, which showed that depth from one webcam could not be relied on.
 
-The second was a timed recording with `record.py` on 6 December 2026: 15 of each of the six punches and 45 seconds of not punching, at 30 frames a second. It is the first data that can be replayed, and three versions of the method have been scored on it. The trained model figures are fair scores, tested only on punches the model had not seen.
+The second was a timed recording with `record.py` on 6 December 2026 at 19:18: 15 of each of the six punches and 45 seconds of not punching, at 30 frames a second. It was the first data that could be replayed, and three versions of the method were scored on it at the time. The trained model figures are fair scores, tested only on punches the model had not seen.
 
 | Method | Registered | Named correctly | Jabs right | Crosses right | False punches a minute while not punching |
 | --- | --- | --- | --- | --- | --- |
@@ -443,26 +630,54 @@ The second was a timed recording with `record.py` on 6 December 2026: 15 of each
 
 Hooks and uppercuts were named well from the start. Straight punches were the problem, for four reasons that the replay made visible. A jab aimed at a camera below shoulder height was seen as the hand going down with the elbow straightening, so it was rejected as a dropped hand and its return was saved as the example. Single shaky frames cut punches into pieces. Movements of the other hand were never shown to the model as non-punches. And nothing in the features described a straight in a way that did not depend on depth. The four changes that followed are described above: `pick_punch`, the two-frame end condition, the other hand's movements as "none", and the six features chosen from this recording.
 
-These numbers come with two warnings. The settings were tuned on the same recording they are scored on, so a second recording is needed to confirm them. And 23 extra punches were still reported inside the punch windows, mostly wind-ups and returns called as punches.
+Those numbers came with two warnings. The settings were tuned on the same recording they were scored on, so a second recording was needed to confirm them. And 23 extra punches were still reported inside the punch windows, mostly wind-ups and returns called as punches.
+
+The third session was a second timed recording: the same plan again at 19:51 on the same evening, with the camera at a different height, and with the hand model and the picture depth recorded. It did not confirm the earlier numbers. Tested within each session the model still looked fine. Trained on one session and tested on the other, it named 45 and 59 of 90 punches, and of the 30 straights in each session it named 1 and 7. Three changes followed, described above: the straight is picked by reach in the picture and not by the 3D elbow, the fist and picture depth measurements were taken out of the model, and a punch is refused if the other hand landed less than 0.08 seconds before. Neither model change is enough alone. Across sessions the new way of picking the straight gives 54 and 74 with the old features, the new features give 56 and 59 with the old way of picking, and both together give 75 and 74. The table shows both recordings before and after, scored with `benchmark.py --fair` (within a session) and `cross_session.py` (trained on the other session only). Each cell is out of 90 punches, or out of 15 for jabs and crosses. False punches are counted over 45 seconds of not punching.
+
+| Test | Recording | Version | Named correctly | Wrong name | Missed | Extra | Jabs right | Crosses right | False punches |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Fair, within the session | 19:18 | Before | 71 | 7 | 9 | 25 | 7 | 11 | 4 |
+| Fair, within the session | 19:18 | Now | 81 | 3 | 4 | 9 | 14 | 13 | 2 |
+| Fair, within the session | 19:51 | Before | 70 | 5 | 7 | 27 | 7 | 8 | 5 |
+| Fair, within the session | 19:51 | Now | 77 | 6 | 7 | 4 | 10 | 13 | 0 |
+| Across sessions | 19:18 | Before | 45 | 4 | 19 | 12 | 0 | 1 | 0 |
+| Across sessions | 19:18 | Now | 75 | 2 | 9 | 6 | 12 | 12 | 2 |
+| Across sessions | 19:51 | Before | 59 | 7 | 8 | 9 | 3 | 4 | 0 |
+| Across sessions | 19:51 | Now | 74 | 6 | 8 | 4 | 10 | 10 | 0 |
+
+The delays did not change. The early hit typically comes at the moment the wrist is fastest and nine in ten come within 100 milliseconds of it. The name typically comes 100 milliseconds after that moment and nine in ten within 170. The model changes account for all of the gain in names and for part of the drop in extras (to 16 and 4 on the fair test). The other-hand check accounts for the rest (16 to 9 on the 19:18 recording, no change on the other).
+
+The recordings hold single punches with a pause between them, and the game's main mode is combinations. So the other-hand check, and the two checks that are switched off, were also tried on combinations built two ways. Neither is a recording of a real combination. First, made-up arm movements with the second hand starting while the first is still coming back: these are the five combination checks in `test_detector.py`, and all pass. Second, recorded single punches moved closer together in time, each arm taken from the repetition where that arm punched. With 0.2 seconds or more between the two punches landing, the other-hand check at 0.08 refused no punch in any of these. At 0.15 it refused 5 of 63 recorded crosses placed 0.2 seconds after a jab and 3 of 63 at 0.25. The "dragged" check refused 8 of 63 at 0.2. The "same trip" check at 0.6 seconds refused 10 of 63 lead hooks that followed a jab cross. That is why one is short and two are off. The same trial showed something the checks have nothing to do with: with every check off, about a quarter of these built jab cross pairs still lost one of the two punches. Some of that comes from the way they were built, and how much is not known.
 
 The game was run in Godot 4.4.1 against the fake sender, with full rounds of Hands, Techniques and Pads, and no script errors. The punches in those rounds came from the fake sender and a test script, not from a person.
 
+The training check-in was run in Godot 4.4.1 on Linux. `test_planner.gd` (26 checks) and `test_store.gd` (12 checks) pass. Each of the five outcomes was run from the answers to the end with `--checkin` at 8 times speed, and the log was read afterwards. A test script pressed the keys to go through every page, start a session, stop one with Esc, send the window's close request during a round, during a rest and on the suggestion page, delete the history, and turn the check-in off and on. The pages were looked at as screenshots at 1280 by 720. No person threw a punch in any of these runs.
+
 ### What has not been tested
 
-The current method has been scored on one recording only, the one it was tuned on. It has not been scored on a second session, on a different camera position, or on live play in the game. The hand model and the looming features were added after that recording. They have been run on a real video to check that hands are found and matched to wrists, but never on a punch. In that recording the early hit fired for 54 of the 90 punches, and 6 times in 45 seconds on movements that were then rejected.
+The current method has been scored on two recordings, and its settings were chosen while looking at both, so a third session is needed to confirm the numbers above. It has not been scored on a session from another day, on a recording of real combinations, or on live play in the game. In the two recordings the early hit fired for 54 and 60 of the 90 punches. An early hit is a guess, and many are wrong: counting every early hit in each recording, 32 of 82 and 33 of 89 were followed by no accepted punch (7 and 15 of them in the 45 seconds of not punching, the rest around the punches). The game reacts to the early hit at once, and in Pads it plays the pad sound and moves to the next punch, so each of these is a hit with no punch behind it. This was measured and has not been worked on.
 
 The written rules have not been measured on real punches at all.
 
 Slip detection has been exercised with the arrow keys. No results have been recorded for slipping with a real head in front of a camera.
 
+The training check-in has not been used by anyone who takes the medicines it is meant for, and it has not been reviewed by a clinician. Its sessions have not been played by a person in front of a camera. The data folders given for macOS and Windows are the ones Godot documents. They were not checked on those systems.
+
 Not tested: other people, seated or disabled players, Windows, and more than one player.
 
 ### Limits
 
-- The model learns one person in one camera position. Another player, or the same player after the camera has moved, needs new examples.
-- Depth is the least accurate measurement from a single webcam. The written rules depend on it for straights and uppercuts. The flat-picture features were added to reduce that dependence in the trained model, and they are unproven on real data.
+- The model has learned one person, from two sessions recorded about half an hour apart on one evening. Another player needs their own recordings. How well it carries to another day is not known.
+- On 90 punches a difference of fewer than about 4 is noise. Most of the single figures in the tables above cannot be told apart at that level. The large changes can: straights across sessions, and the extra punches.
+- The camera height changed between the two sessions, and straights look different in the picture because of it. That is the likely reason a model trained on one session still misses straights in the other (5 of 15 jabs missed in the 19:51 recording across sessions). It has not been checked by recording at two known heights.
+- A straight thrown exactly at the lens shows little growth in reach in the picture. Training may not pick it as the example, and the model may not name it.
+- Combinations are not in the recordings. Everything said about them comes from made-up movements and from single recorded punches moved closer together. In the made-up trials with the written rules, a double jab in which the hand comes only half way back is usually counted once. That was the same before these changes.
+- What to record next, in this order of use: a session on a different day, a session with the camera slightly higher or lower than before, and a session of combinations (jab cross, jab cross lead hook, double jab). `record.py` asks for single punches only, so it needs a combination step added before the third can be made. Keep every recording. After each new one run `python train.py` and `python cross_session.py`.
+- Depth is the least accurate measurement from a single webcam. The written rules depend on it for straights and uppercuts. The flat-picture features were added to reduce that dependence in the trained model, and they have been tried on two sessions of one person only.
 - The player has to face roughly towards the camera. Standing fully side on hides one arm, and a hidden arm is not tracked.
 - Only punches are recognised. Kicks, knees and elbows are not implemented.
 - One player only. The tracker asks the body model for one person and always sends `player_id` 0.
 - Intensity comes from wrist speed alone. With the written rules it is relative to the threshold, not to the player.
+- The round counts, round lengths and rest lengths of the training check-in are design choices and cautious defaults. They have no published basis.
+- The standard and easier check-in sessions are pad rounds, so they share pad mode's limits.
 - Pad mode and the keyboard punch keys assume an orthodox stance. A southpaw can use the tracker with `--stance southpaw` in the bag modes, but in Pads the game expects lead-hand punches from the left hand.

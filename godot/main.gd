@@ -10,15 +10,28 @@ extends Node2D
 ##   Pads         a coach holds focus mitts, calls combinations and throws shots for you
 ##                to slip. The rules for this mode are in pad_drill.gd.
 ##
-## Keys: Space = start or reset, Tab = change mode, F = full screen on or off, Esc = quit.
+## Keys: Space = start or reset, Tab = change mode, F = full screen on or off, Esc = quit,
+## C = training check-in (optional, see pages.gd and session.gd).
+## While a check-in page is open or a check-in session is running, Esc closes the page or
+## stops the session and does not quit, and Space, Tab and 1 2 3 do nothing here.
 ## Test punches without a camera: Q jab, W cross, A lead hook, S rear hook,
 ## Z lead uppercut, X rear uppercut. Left and right arrow keys slip.
 ## In pad mode, keys 1, 2, 3 choose easy, medium or hard before the round.
 
 enum Mode { FREE, HANDS, TECHNIQUES, PADS }
-enum State { READY, PLAYING, FINISHED }
+# PAGE was added for the training check-in: the right half shows a page of text (a
+# check-in page, or the get ready, rest and done pages of a session) and no round is in
+# play. It is last so the other three keep their numbers.
+enum State { READY, PLAYING, FINISHED, PAGE }
+
+## Sent when a round ends, with the same numbers as the ROUND RESULT line. session.gd
+## listens to it to add up a planned session.
+signal round_finished(result: Dictionary)
+
+const Store := preload("res://store.gd")
 
 const MODE_NAMES := ["Free bag", "Hands", "Techniques", "Pads"]
+const MODE_KEYS := ["free", "hands", "techniques", "pads"]  # the names used in round configs and results
 const ROUND_SECONDS := 30.0
 const PADS_ROUND_SECONDS := 60.0
 const KEYBOARD_INTENSITY := 0.6
@@ -45,6 +58,10 @@ const TECHNIQUE_PROMPTS := [
 var mode := Mode.FREE
 var state := State.PLAYING
 var round_left := 0.0
+# Round length set by start_round() for a session round. 0 means "use the normal length",
+# and for Free bag it means "no timer", which is how the mode behaves outside a session.
+var custom_seconds := 0.0
+var state_before_page := State.READY  # what to go back to when a check-in page closes
 var prompt_left := 0.0
 var prompt_total := 2.0
 var prompt_started := 0.0
@@ -73,6 +90,8 @@ var font := SystemFont.new()
 @onready var trainer: Node2D = $Trainer
 @onready var drill: Node = $PadDrill
 @onready var sfx: Node = $Sfx
+@onready var pages: Node = $Pages
+@onready var session: Node = $Session
 
 
 func _init() -> void:
@@ -93,16 +112,54 @@ func _ready() -> void:
 			_set_mode(Mode.PADS)
 	if "--autostart" in OS.get_cmdline_user_args() and mode != Mode.FREE:
 		_start_round()
+	_checkin_arguments()
+
+
+## Test arguments for the training check-in, after "--" like the ones above:
+##   --data-dir=<path>     where settings and the session log go (a user:// or absolute path)
+##   --fast                the game clock runs 8 times faster
+##   --quit-when-done      quit when a session reaches its done page
+##   --checkin=<answers>   skip the pages and run a check-in with these answers
+##   --page=<name>         open one page: optin, home, question1 to question7, plan:<answers>
+## <answers> is seven option values in question order, for example
+## none,good,none,none,yes,yes,no
+func _checkin_arguments() -> void:
+	var args := OS.get_cmdline_user_args()
+	# The data folder first, because the other arguments read and write files.
+	for arg in args:
+		if arg.begins_with("--data-dir="):
+			var dir := arg.trim_prefix("--data-dir=")
+			if not dir.ends_with("/"):
+				dir += "/"
+			DirAccess.make_dir_recursive_absolute(dir)
+			Store.data_dir = dir
+	if "--fast" in args:
+		Engine.time_scale = 8.0
+	session.quit_when_done = "--quit-when-done" in args
+	for arg in args:
+		if arg.begins_with("--checkin="):
+			pages.run_checkin(arg.trim_prefix("--checkin="))
+		elif arg.begins_with("--page="):
+			pages.open_named(arg.trim_prefix("--page="))
+
+
+func _notification(what: int) -> void:
+	# The window was closed. If a session is under way, its log should say so.
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and session != null:
+		session.game_closing()
 
 
 func _process(delta: float) -> void:
 	hurt = maxf(hurt - delta / HURT_SECONDS, 0.0)
 	message_left = maxf(message_left - delta, 0.0)
-	if mode == Mode.FREE or state != State.PLAYING:
+	# Free bag has no timer, except as a session round (custom_seconds is then above 0).
+	if (mode == Mode.FREE and custom_seconds <= 0.0) or state != State.PLAYING:
 		return
 	round_left -= delta
 	if round_left <= 0.0:
 		_finish_round()
+		return
+	if mode == Mode.FREE:
 		return
 	if mode == Mode.PADS:
 		drill.tick(delta)
@@ -119,6 +176,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var key: int = event.keycode
+	# Check-in: an open page takes every key, and a running session takes every key except
+	# the punch keys, which must still work during its rounds. So Tab, Space and 1 2 3
+	# below are never reached while either is on screen.
+	if key == KEY_F and (pages.showing or session.active()):
+		_toggle_full_screen()
+		return
+	if pages.showing:
+		pages.key_pressed(key)
+		return
+	if session.active() and not KEY_PUNCHES.has(key):
+		session.key_pressed(key)
+		return
 	if KEY_PUNCHES.has(key):
 		var punch: Array = KEY_PUNCHES[key]
 		_on_strike({
@@ -140,14 +209,30 @@ func _unhandled_input(event: InputEvent) -> void:
 				drill.level = key - KEY_1
 				trainer.say(["Easy. Take your time.", "Medium. Stay sharp.", "Hard. Keep up with me."][drill.level], "neutral", 600.0)
 		KEY_F:
-			# Switch between full screen and a normal window.
-			var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+			_toggle_full_screen()
+		KEY_C:
+			# The training check-in, only when no round is running.
+			if not round_running():
+				pages.open_checkin()
 		KEY_ESCAPE:
 			get_tree().quit()
 
 
+## Switch between full screen and a normal window.
+func _toggle_full_screen() -> void:
+	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+## True while a timed round is in play. Ordinary Free bag is always "playing" but has no
+## round, so it does not count.
+func round_running() -> bool:
+	return state == State.PLAYING and (mode != Mode.FREE or custom_seconds > 0.0)
+
+
 func round_seconds() -> float:
+	if custom_seconds > 0.0:
+		return custom_seconds
 	return PADS_ROUND_SECONDS if mode == Mode.PADS else ROUND_SECONDS
 
 
@@ -180,6 +265,9 @@ func _show_message(text: String, colour: Color, seconds := 0.8) -> void:
 ## see and hear when a punch connects happens here, so it feels immediate. The name of the
 ## punch arrives a few frames later in _on_strike, which does the scoring.
 func _on_hit(info: Dictionary) -> void:
+	# A page of text is showing (check-in, or a rest in a session): punches do nothing.
+	if state == State.PAGE:
+		return
 	var intensity := float(info["intensity"])
 	if mode == Mode.PADS:
 		if state == State.PLAYING:
@@ -193,6 +281,8 @@ func _on_hit(info: Dictionary) -> void:
 
 
 func _on_strike(info: Dictionary) -> void:
+	if state == State.PAGE:
+		return
 	var technique: String = info["technique"]
 	var intensity := float(info["intensity"])
 	var label := punch_label(info)
@@ -264,6 +354,7 @@ func _reset_counts() -> void:
 
 func _set_mode(new_mode: Mode) -> void:
 	mode = new_mode
+	custom_seconds = 0.0
 	_reset_counts()
 	wanted = {}
 	state = State.PLAYING if mode == Mode.FREE else State.READY
@@ -274,10 +365,47 @@ func _set_mode(new_mode: Mode) -> void:
 
 
 ## The right half of the screen is the bag, or the coach in pad mode. Both are hidden when
-## a round has finished, because the HUD writes the result there.
+## a round has finished, because the HUD writes the result there, and while a page is open.
 func _show_opponent() -> void:
-	bag.visible = mode != Mode.PADS and state != State.FINISHED
-	trainer.visible = mode == Mode.PADS and state != State.FINISHED
+	var text_there := state == State.FINISHED or state == State.PAGE
+	bag.visible = mode != Mode.PADS and not text_there
+	trainer.visible = mode == Mode.PADS and not text_there
+
+
+## A check-in or session page is about to be drawn in the right half.
+func open_page() -> void:
+	if state != State.PAGE:
+		state_before_page = state
+		state = State.PAGE
+	_show_opponent()
+
+
+## The page has closed: carry on from where the game was.
+func close_page() -> void:
+	if state == State.PAGE:
+		state = state_before_page
+	_show_opponent()
+
+
+## Starts one round of a planned session.
+## config is {"mode": "pads" or "free", "seconds": int, "level": int}.
+func start_round(config: Dictionary) -> void:
+	_set_mode(Mode.PADS if config["mode"] == "pads" else Mode.FREE)
+	drill.level = clampi(int(config["level"]), 0, drill.LEVELS.size() - 1)
+	custom_seconds = maxf(float(config["seconds"]), 1.0)
+	_start_round()
+
+
+## Ends the round that is in play now. The result is still printed and sent.
+func stop_round() -> void:
+	if round_running():
+		_finish_round(false)
+
+
+## Back to the ordinary ready screen of a mode, used when a session is over.
+func return_to(old_mode: int, old_level: int) -> void:
+	drill.level = old_level
+	_set_mode(old_mode as Mode)
 
 
 func _start_round() -> void:
@@ -288,6 +416,9 @@ func _start_round() -> void:
 	if mode == Mode.PADS:
 		sfx.play("bell")
 		drill.start()
+	elif mode == Mode.FREE:
+		# Only reached for a session round. Free bag has no prompts, just the bell.
+		sfx.play("bell")
 	else:
 		_next_prompt()
 
@@ -323,15 +454,25 @@ func average_reaction() -> float:
 	return sum / reaction_times.size()
 
 
-func _finish_round() -> void:
+## completed is false when stop_round() ended the round before its time was up.
+func _finish_round(completed := true) -> void:
 	state = State.FINISHED
 	wanted = {}
 	_show_opponent()
 	if mode == Mode.PADS:
 		drill.stop()
 		sfx.play("bell")
+	elif mode == Mode.FREE:
+		sfx.play("bell")
 	print("ROUND RESULT: mode=%s score=%d correct=%d wrong=%d missed=%d accuracy=%.0f%% avg_reaction=%.2fs best_combo=%d" % [
 		MODE_NAMES[mode], score, correct, wrong, missed, accuracy(), average_reaction(), best_combo])
+	var planned := round_seconds()
+	round_finished.emit({
+		"mode": MODE_KEYS[mode], "score": score, "level": drill.level,
+		"seconds": roundi(clampf(planned - round_left, 0.0, planned)), "seconds_planned": roundi(planned),
+		"completed": completed, "punches": total_punches,
+		"correct": correct, "wrong": wrong, "missed": missed, "best_combo": best_combo,
+	})
 
 
 func _draw() -> void:

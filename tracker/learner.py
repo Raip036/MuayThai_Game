@@ -8,6 +8,7 @@ simplest model that gives a probability for each class, it trains in under a sec
 it works with a few dozen examples per class. It needs only numpy.
 """
 
+import glob
 import json
 import math
 import os
@@ -15,12 +16,13 @@ import os
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# "v4": models and training mode examples saved before the latest measurements were added
-# cannot be mixed in. Recordings are not affected: they hold the raw points, so their
-# examples are worked out again every time.
-MODEL_PATH = os.path.join(HERE, "training", "punch_model_v4.json")
+# "v5": models and training mode examples saved with an earlier list of features, or
+# labelled with the earlier rule for picking the punch, cannot be mixed in. Recordings are
+# not affected: they hold the raw points, so their examples are worked out again every time.
+MODEL_PATH = os.path.join(HERE, "training", "punch_model_v5.json")
 CLASSES = ["straight", "hook", "uppercut", "none"]
-# The raw measurements saved for every movement (see _finish in detector.py).
+# The raw measurements saved for every movement (see _finish in detector.py). The last five
+# (picture depth and fist size) are saved but not used by features() below. See the note there.
 RAW = ["inward", "up", "forward", "travel", "elbow_start", "elbow_end",
        "end_inward", "end_up", "end_forward", "peak_speed", "duration",
        "flat_inward", "flat_up", "fore_in_start", "fore_up_start", "fore_in_end", "fore_up_end",
@@ -61,16 +63,48 @@ def features(stroke):
         s["turn"],
         # How fast the elbow straightened, in hundreds of degrees a second:
         (s["elbow_end"] - s["elbow_start"]) / max(s["duration"], 0.03) / 100.0,
-        # Looming. Something coming at the lens looks bigger. These need no depth estimate.
+        # Looming. Something coming at the lens looks bigger. This needs no depth estimate.
         # How much the hand grew in the picture, from the body model's rough hand points:
         math.log(max(s["hand_end"], 1e-3) / max(s["hand_start"], 1e-3)),
-        # The body model's picture-based depth of the wrist: its change, and where it ended.
-        s["depth_end"] - s["depth_start"], s["depth_end"],
-        # How much the fist grew, from the hand model. When the hand model did not see the
-        # fist, the growth is 0 and fist_seen tells the model not to read anything into it.
-        s["fist_seen"],
-        math.log(max(s["fist_max"], 1e-3) / max(s["fist_start"], 1e-3)) if s["fist_seen"] else 0.0,
+        # Not used: the picture depth of the wrist (depth_start, depth_end) and the fist's
+        # size from the hand model (fist_start, fist_max, fist_seen). A session recorded
+        # without them has 0 in every one, so the model learned "which session is this"
+        # from them instead of "which punch is this", and a model trained on one session
+        # then rejected most punches in another. Leaving them out cost nothing on the
+        # recordings where they were present (see cross_session.py for how to check). They
+        # are still measured and saved, so they can be tried again when there are several
+        # recordings that all have them.
     ]
+
+
+# How many numbers features() gives. A saved model made for a different count cannot be used.
+FEATURE_COUNT = len(features({k: 0.0 for k in RAW}))
+
+
+def old_files():
+    """Names of models and training mode examples in the training folder that an earlier
+    version saved and this one does not read (for example punch_model_v4.json)."""
+    folder = os.path.dirname(MODEL_PATH)
+    current = os.path.basename(MODEL_PATH)
+    version = current[len("punch_model"):-len(".json")]  # "_v5"
+    found = [p for p in glob.glob(os.path.join(folder, "punch_model*.json")) if os.path.basename(p) != current]
+    found += [p for p in glob.glob(os.path.join(folder, "examples*.csv"))
+              if os.path.basename(p) != "examples" + version + ".csv"]
+    return sorted(os.path.basename(p) for p in found)
+
+
+def why_no_model():
+    """A line to print when PunchModel.load() gave nothing, saying what to do about it.
+    Empty when there is simply no model yet."""
+    old = [name for name in old_files() if name.startswith("punch_model")]
+    if os.path.exists(MODEL_PATH):
+        return (f"The saved model ({os.path.basename(MODEL_PATH)}) could not be used: it was not made for this "
+                "version. Run  python train.py  once to rebuild it from your recordings.")
+    if old:
+        return (f"Found a model from an earlier version ({', '.join(old)}). This version cannot use it. "
+                "Run  python train.py  once to rebuild it from your recordings. Nothing is lost: "
+                "the recordings are kept and used again.")
+    return ""
 
 
 def _softmax(z):
@@ -134,10 +168,19 @@ class PunchModel:
 
     @classmethod
     def load(cls, path=MODEL_PATH):
+        """Returns the saved model, or None if there is none or it cannot be used (a
+        damaged file, or one made for a different list of features). It never raises, so
+        the tracker can fall back to the written rules. See why_no_model()."""
         if not os.path.exists(path):
             return None
-        with open(path) as f:
-            return cls(json.load(f))
+        try:
+            with open(path) as f:
+                model = cls(json.load(f))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if model.mean.shape != (FEATURE_COUNT,) or model.W.shape != (FEATURE_COUNT, len(model.classes)):
+            return None
+        return model
 
     def probabilities(self, stroke):
         x = (np.array(features(stroke)) - self.mean) / self.std

@@ -17,7 +17,7 @@ from learner import CLASSES, RAW
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDER = os.path.join(HERE, "training")
-EXAMPLES_PATH = os.path.join(FOLDER, "examples_v4.csv")
+EXAMPLES_PATH = os.path.join(FOLDER, "examples_v5.csv")
 COLUMNS = ["session", "label", "prompt", "hand", "lead"] + RAW
 
 # Movements slower than this (shoulder widths per second) are ignored while recording.
@@ -45,14 +45,29 @@ def away_from_target(stroke):
 def pick_punch(strokes, label):
     """Out of the movements in one repetition, which one was the punch?
     A repetition is usually a wind-up, the punch and the return, and the camera does not
-    always see the punch as going "forward". So the choice uses what each punch is by
-    definition, which holds from any camera position:
-      straight   the movement where the elbow straightens most
+    always see the punch as going "forward". So the choice uses something that is true of
+    each punch whichever way the camera sees it go:
+      straight   the movement that takes the wrist furthest away from its own shoulder
+                 in the picture (the hand leaving the guard)
       hook       the movement that goes furthest across the body
       uppercut   the movement that goes furthest up
-    Returns the chosen stroke, or None if nothing in the repetition fits."""
+    Returns the chosen stroke, or None if nothing in the repetition fits.
+
+    The straight used to be "the movement where the elbow straightens most". The elbow angle
+    comes from the 3D estimate, which is at its worst for an arm pointing at the camera. In
+    one real session it picked the hand going out, in the next it picked a small second
+    movement after the hand was already out. The two sessions then disagreed about what a
+    straight looks like, and a model trained on one could not name the straights of the
+    other. The distance from wrist to shoulder is measured in the flat picture, and it
+    picked the hand going out in both sessions.
+
+    Its one blind spot: a fist thrown exactly along the line from the shoulder to the lens
+    stays over the shoulder in the picture, so the hand going out does not fit and the
+    repetition is missed or the wrong movement is taken. If straights keep being missed,
+    raise or lower the camera by a hand's width."""
     if label == "straight":
-        measure, least = (lambda s: s["elbow_end"] - s["elbow_start"]), 8.0
+        # In picture shoulder widths. In guard the wrist sits about 0.1 from its shoulder.
+        measure, least = (lambda s: s["reach_end"] - s["reach_start"]), 0.15
     elif label == "hook":
         measure, least = (lambda s: s["inward"]), 0.3
     else:

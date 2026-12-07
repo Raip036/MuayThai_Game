@@ -35,6 +35,8 @@ def main():
     if not paths:
         raise SystemExit("No recordings yet. Run: python record.py")
     model = None if args.rules or args.fair else learner.PunchModel.load()
+    if model is None and not args.rules and not args.fair and learner.why_no_model():
+        print(learner.why_no_model())
 
     for path in paths:
         rec = recordings.Recording.load(path)

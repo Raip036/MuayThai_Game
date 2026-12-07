@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://main.gd" id="1_main"]
 [ext_resource type="Script" path="res://skeleton.gd" id="2_skel"]
@@ -7,6 +7,9 @@
 [ext_resource type="Script" path="res://trainer.gd" id="5_trainer"]
 [ext_resource type="Script" path="res://pad_drill.gd" id="6_drill"]
 [ext_resource type="Script" path="res://sfx.gd" id="7_sfx"]
+
+[ext_resource type="Script" path="res://pages.gd" id="8_pages"]
+[ext_resource type="Script" path="res://session.gd" id="9_session"]
 
 [node name="Main" type="Node2D"]
 script = ExtResource("1_main")
@@ -30,6 +33,12 @@ script = ExtResource("6_drill")
 
 [node name="Sfx" type="Node" parent="."]
 script = ExtResource("7_sfx")
+
+[node name="Pages" type="Node" parent="."]
+script = ExtResource("8_pages")
+
+[node name="Session" type="Node" parent="."]
+script = ExtResource("9_session")
 
 [node name="Hud" type="Node2D" parent="."]
 script = ExtResource("4_hud")
