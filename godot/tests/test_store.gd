@@ -14,6 +14,7 @@ extends SceneTree
 ## the end, so they never read or change a real player's settings or sessions.
 
 const Store := preload("res://store.gd")
+const Pages := preload("res://pages.gd")
 
 const DEFAULTS := {"version": 1, "planner": {"opted_in": false, "notice_date": ""}}
 
@@ -37,6 +38,7 @@ func _init() -> void:
 	check("appending does not wipe earlier lines", test_append_keeps_lines())
 	check("delete_sessions removes the file", test_delete())
 	check("dates and paths have the agreed format", test_dates_and_path())
+	check("history lines read a saved session back", test_history_lines())
 	clean_up()
 	Store.data_dir = "user://"
 	if failures == 0:
@@ -188,3 +190,26 @@ func test_dates_and_path() -> String:
 	if path.begins_with("user://") or not path.is_absolute_path():
 		return "data_path() gave %s" % path
 	return ""
+
+
+## The history page shows one line per check-in. A record is saved, read back (so its
+## numbers come back as floats) and turned into a line.
+func test_history_lines() -> String:
+	remove_file("sessions.jsonl")
+	Store.append_session({"id": "a", "started": "2026-12-07T17:15:20", "accepted": true,
+		"plan": {"kind": "easier", "rounds": [{}, {}, {}, {}]}, "rounds_completed": 3,
+		"score": 312, "ended_by": "stopped"})
+	Store.append_session({"id": "b", "started": "2026-12-08T09:05:00", "accepted": false,
+		"plan": {"kind": "rest", "rounds": []}, "ended_by": "rest"})
+	Store.append_session({"id": "c", "started": "2026-12-08T10:00:00", "accepted": false,
+		"plan": {"kind": "standard", "rounds": [{}]}, "ended_by": "declined"})
+	var lines: Array = []
+	for record: Dictionary in Store.load_sessions():
+		lines.append(Pages.history_line(record))
+	remove_file("sessions.jsonl")
+	var expected := [
+		"7 Dec 17:15   Easier session, 3 of 4 rounds, score 312, stopped early",
+		"8 Dec 09:05   Rest day",
+		"8 Dec 10:00   Standard session, played freely instead",
+	]
+	return "" if lines == expected else "got %s" % str(lines)

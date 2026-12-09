@@ -342,7 +342,7 @@ In the first three modes a punch scores 1, 2 or 3 points by intensity (2 from 0.
 
 The coach calls a combination in his speech bubble, for example "Jab, cross, lead hook!", waits a moment for it to be read, and then holds up one mitt at a time. As in real pad work the punches go across. He faces the player, so his left hand is on the right of the screen. Lead-hand punches (jab, lead hook, lead uppercut) go to his left mitt, on the right of the screen. Rear-hand punches go to the mitt on the left. The way the mitt is held shows the punch: square on and pushed forward for a straight, turned side on near the centre line for a hook, low and face down for an uppercut. A ring around the mitt is in the colour of the hand to use, matching the glove colours on the figure.
 
-A strike lands on the early hit. If the hit comes from the hand that was called, the pad sound plays, the mitt is knocked back and the next step starts at once, without waiting for the punch to be named. The strike counts as clean for the moment and scores 2 points. When the name arrives a few frames later it is checked against the call: the right name with an intensity of 0.75 or more adds a third point, and a different name turns the strike into a sloppy one worth 1. If no name ever arrives, because the stroke was rejected when judged, the strike stays as it was. A punch that had no early hit lands when it is named, on the same rules. The wrong hand fails the combination, but only when the named punch confirms it, because an early hit is a guess. Running out of time also fails it. This keeps the drill playable when the tracker misnames a punch, and the coach says so at the end of the combination. Finishing a combination adds a bonus equal to its number of steps. A failed combination is called again. Punches thrown while the coach is calling or swinging are ignored.
+A strike lands on the early hit. If the hit comes from the hand that was called, the pad sound plays, the mitt is knocked back and the next step starts at once, without waiting for the punch to be named. The strike counts as clean for the moment and scores 2 points. When the name arrives a few frames later it is checked against the call: the right name with an intensity of 0.75 or more adds a third point, and a different name turns the strike into a sloppy one worth 1. If no name ever arrives, because the stroke was rejected when judged, the strike stays as it was. A punch that had no early hit lands when it is named, on the same rules. The wrong hand fails the combination, but only when the named punch confirms it, because an early hit is a guess. Running out of time also fails it. This keeps the drill playable when the tracker misnames a punch, and the coach says so at the end of the combination. Finishing a combination adds a bonus equal to its number of steps. A failed combination is called again, up to three tries in all. After the third failed try the coach adds "Next one." and calls a different combination, so a combination the tracker keeps missing cannot use up the whole round. Punches thrown while the coach is calling or swinging are ignored.
 
 A slip step works differently. The coach shouts "SLIP LEFT!" or "SLIP RIGHT!" and swings the mitt from the opposite side at the player's head. On the player's figure a red ring closes in on where the head was, and a green circle with an arrow marks the side to move to. The head position is the midpoint of the ears when both are visible, which is steadier than the nose, and the nose otherwise. Its normal place is a slow running average (the baseline). The baseline is frozen from the moment the shot starts until it arrives. If it kept following the head, a player who moved early would drag the baseline along and the slip would measure as nothing. The sideways distance between head and baseline is measured in the picture and divided by the shoulder width. During the last 40% of the shot's flight the furthest distance reached to the called side is kept, so a slip that is slightly early or late still counts. When the shot arrives, the slip succeeds if that distance is at least 0.28 shoulder widths (`SLIP_NEEDED`). A successful slip scores 2 points. If either wrist is lower than half a shoulder width below the shoulders when the slip is judged, the coach says to keep the hands up. A failed slip plays the sound of a hit, shows a thin red frame around the screen for 0.3 seconds and fails the combination, with a different comment if the head moved the wrong way by the same distance. For half a second after the shot the ring on the head is green for a slip that worked and red for one that did not.
 
@@ -371,13 +371,15 @@ It is off until the player turns it on. Nothing about it appears in the game exc
 1. Start the game as usual. No tracker is needed to look at the pages.
 2. Press C when no round is running. In Hands, Techniques and Pads that means before a round or after one. In Free bag it works at any time.
 3. The first time, a page explains what the check-in is. Press Enter to turn it on, or Esc to close the page and leave it off.
-4. The check-in page opens with three choices. "Start check-in" is already underlined. Press Enter.
+4. The check-in page opens with four choices: "Start check-in", "My history", "Delete my history" and "Turn check-in off". "Start check-in" is already underlined. Press Enter.
 5. Answer the seven questions. Press the number next to an answer, or move with Up and Down and press Enter. Nothing is underlined at first, so Enter alone cannot answer for you. Backspace goes back one question. Esc cancels, and the answers given so far are thrown away.
 6. Read the suggestion. It is one of: today's session, a session a bit easier, a session kept light, "Rest today", or "Please do not train today" with who to speak to. Up to two tips are shown under it.
 7. If a session is suggested, press Enter to start it, or Esc to close the page and play freely. A rest day and the "Please do not train today" page cannot be started. Enter does nothing on them and Esc closes them.
 8. A session starts with a "Get ready" page that counts down 5 seconds. Then each round is played, with a rest page between rounds that counts down and shows the score of the round just played. The top line shows "Session", the round number and the mode in place of the mode names. The bell rings at the start and end of every round.
 9. During a rest, Space skips the rest of it. At any point Esc stops the session. A round that is stopped is still counted, as not completed.
 10. The last page shows the total score and how many rounds were completed. Enter or Esc closes it, and the game goes back to the mode and pad difficulty it had before the session.
+
+"My history" lists the last 8 check-ins, newest first, one line each: the date and time, the kind of session suggested, and how many rounds were played and the score, or "played freely instead" when a suggested session was not started. Esc or Backspace goes back.
 
 Pressing C again later opens the check-in page directly. From there the check-in can be turned off again, which brings back the first page the next time C is pressed. Turning it off does not delete the history.
 
@@ -389,6 +391,7 @@ While a check-in page is open or a session is running, Tab and 1 2 3 do nothing,
 | --- | --- |
 | First page (turn on) | Enter turns the check-in on. Esc closes. |
 | Check-in page | Up and Down move. Enter chooses. Esc closes. After choosing "Delete my history": Enter deletes, Esc keeps. |
+| My history | Esc or Backspace goes back to the check-in page. |
 | Question | 1 to 4 answer (as many numbers as there are answers). Up and Down move, Enter answers with the underlined one. Backspace goes back. Esc cancels. |
 | Suggestion with a session | Enter starts the session. Esc closes and returns to ordinary play. |
 | Rest day, or "Please do not train today" | Esc closes. |
@@ -443,6 +446,8 @@ Of the 576 possible sets of answers, 288 give R1, 192 give R2, 28 give R3, 57 gi
 
 The check-in asks how the player feels and never asks when they inject. The header of `planner_rules.gd` gives the reason: no published evidence was found for a day-by-day pattern after an injection, so a calendar would have been invented. Each rule is marked with one of three labels. "Evidence-based" means a published source says it, and the sources named in that header are the MHRA guidance on GLP-1 medicines, the Wegovy and Mounjaro product information, the NHS pages on dehydration and low blood sugar, the UK Chief Medical Officers' physical activity guidelines and the 2025 joint advisory on nutrition with GLP-1 therapy. They cover the warning signs in question 1, the drink, strength and protein tips, and the fact that side effects are more likely when starting or going up, which is why question 7 exists. "Cautious default" means no source gives a number, so the rule errs towards doing less. "Design choice" means it was picked to fit the game, with no health claim behind it. The round counts, round lengths and rest lengths have no published basis. Only the direction is supported: feel worse, do less. The check-in has not been tested with people who use these medicines and has not been reviewed by a clinician.
 
+`docs/checkin_traceability.md` goes through every warning sign, rule, caution flag and tip with the source it rests on, each source opened and checked on 8 December 2026, and audits every sentence on screen against the wording rules. Four of the five warning signs are supported directly; fainting is only partly supported. It raises two wording points for the supervisor that have not been changed in the code: the first page names two medicines, and the warning-sign page puts the pharmacist and GP before NHS 111, while the MHRA asks for urgent help for severe stomach pain and sudden changes in eyesight.
+
 #### What is stored and where
 
 Two plain text files are written, and only on this computer. `store.gd` has no network code.
@@ -483,13 +488,24 @@ The rules and the storage have their own tests, which run without a window, a tr
 ```
 godot --headless --path godot --script res://tests/test_planner.gd
 godot --headless --path godot --script res://tests/test_store.gd
+godot --headless --path godot --script res://tests/test_wording.gd
 ```
 
-They should end with "All 26 tests passed" and "All 12 tests passed". The exit code is the number of failures. If Godot has never opened the project and the scripts are not found, run `godot --headless --path godot --import` once first.
+They should end with "All 26 tests passed", "All 13 tests passed" and "All 6 tests passed". The exit code is the number of failures. If Godot has never opened the project and the scripts are not found, run `godot --headless --path godot --import` once first.
 
-`test_planner.gd` checks `planner_rules.gd`. The table is small enough to check every one of the 576 combinations of answers and not a sample. It proves that there are exactly 576, that every one gives a complete plan, that a warning sign gives R1 whatever the other answers are, that every rule is reached, and that the rounds, levels and rests of each kind of plan are the ones in the table above. The most important check is that a worse answer never gives a harder session: for every combination, every question and every worse answer to that question, the new plan is no harder than the old one. It also checks that there are never more than two tips, that the `RULES` and `PROMPT_RULES` tables describe every rule the code applies, and the wording: no sentence in `planner_rules.gd` that the player can read contains a banned word (`BANNED_WORDS`, with question 7 and one line of the first page as the only named exceptions), an exclamation mark, an em dash or an en dash. The wording check covers the sentences in `planner_rules.gd` only. The key hints and headings written in `pages.gd` and `session.gd` were checked by reading them.
+`test_planner.gd` checks `planner_rules.gd`. The table is small enough to check every one of the 576 combinations of answers and not a sample. It proves that there are exactly 576, that every one gives a complete plan, that a warning sign gives R1 whatever the other answers are, that every rule is reached, and that the rounds, levels and rests of each kind of plan are the ones in the table above. The most important check is that a worse answer never gives a harder session: for every combination, every question and every worse answer to that question, the new plan is no harder than the old one. It also checks that there are never more than two tips, that the `RULES` and `PROMPT_RULES` tables describe every rule the code applies, and the wording: no sentence in `planner_rules.gd` that the player can read contains a banned word (`BANNED_WORDS`, with question 7 and one line of the first page as the only named exceptions), an exclamation mark, an em dash or an en dash. `test_wording.gd` does the same for the text written in `pages.gd` and `session.gd`: the key hints, page headings and history lines. It reads those files and checks every piece of text in quotes that holds a space for the banned words, medicine names, exclamation marks, long dashes and sentence case.
 
-`test_store.gd` checks `store.gd`: defaults when there is no file, saving and loading, numbers coming back from JSON as whole numbers where they should, a damaged settings file or a damaged line being survived, the last snapshot of each session being the one kept, appending not wiping earlier lines, and deleting. It works in a temporary folder inside `user://` and removes it at the end, so it does not touch real settings or history.
+`test_store.gd` checks `store.gd`: defaults when there is no file, saving and loading, numbers coming back from JSON as whole numbers where they should, a damaged settings file or a damaged line being survived, the last snapshot of each session being the one kept, appending not wiping earlier lines, deleting, and a saved session read back as a line of the history page. It works in a temporary folder inside `user://` and removes it at the end, so it does not touch real settings or history.
+
+#### Evaluation with made-up players
+
+```
+godot --headless --path godot --script res://tests/eval_players.gd -- --out=../docs/checkin_evaluation.md
+```
+
+This runs six invented players through 28 days of check-ins each: a stable user, a new starter, two dose increases, a run of bad days, poor eating and drinking, and two warning-sign days. Each player's usual day, any stretches (such as days 1 to 14 after starting) and single unusual days are written in the script with the outcome expected for them, worked out from the player's story. The script compares the rules with those expectations day by day, counts how often each rule and tip is used, and writes the result to `docs/checkin_evaluation.md`. It exits with the number of problems: a day that does not match, or a rule or tip used on fewer than two days.
+
+On 8 December 2026 the rules matched on all 168 days and every rule and tip was used at least twice. That shows the rules do what the design intends for these stories. It does not show the design is right for real people, because the expected outcomes come from the same design. None of the players is a real person; real check-ins would be health data and need ethics approval.
 
 #### Test arguments
 
@@ -499,7 +515,7 @@ These go after `--` on the Godot command line, like `--mode=` and `--autostart`.
 | --- | --- |
 | `--data-dir=<folder>` | Read and write `settings.json` and `sessions.jsonl` in this folder and not in `user://`. Use it for any demonstration, so real history is not touched. |
 | `--checkin=<answers>` | Skip the pages and run a check-in with these answers. A session is started at once. A rest day or a warning sign is logged and nothing starts. |
-| `--page=<name>` | Open one page for a screenshot: `optin`, `home`, `question1` to `question7`, or `plan:<answers>`. The page is a preview and cannot save, delete or start anything. |
+| `--page=<name>` | Open one page for a screenshot: `optin`, `home`, `history`, `question1` to `question7`, or `plan:<answers>`. The page is a preview and cannot save, delete or start anything. |
 | `--fast` | Run the game clock 8 times faster. |
 | `--quit-when-done` | Quit when the session reaches its last page, or at once if there is no session to run. |
 | `--mode=hands`, `--mode=techniques`, `--mode=pads` | Start in that mode. |
@@ -556,7 +572,11 @@ When a check-in ends, a line starting `SESSION RESULT` is printed to Godot's out
 | `godot/session.gd` | Training check-in: runs an accepted session (get ready, rounds, rests, last page) and writes the log. |
 | `godot/store.gd` | Training check-in: reads and writes `settings.json` and `sessions.jsonl` in the user data folder. |
 | `godot/tests/test_planner.gd` | 26 checks of the rules over all 576 combinations of answers, and of the wording. |
-| `godot/tests/test_store.gd` | 12 checks of saving, loading and deleting. |
+| `godot/tests/test_store.gd` | 13 checks of saving, loading, deleting and the history lines. |
+| `godot/tests/test_wording.gd` | 6 checks of the text on the check-in pages and session pages. |
+| `godot/tests/eval_players.gd` | Six made-up players over 28 days, with rule and tip coverage. Writes `docs/checkin_evaluation.md`. |
+| `docs/checkin_evaluation.md` | The report written by `eval_players.gd`. |
+| `docs/checkin_traceability.md` | Each warning sign, rule, flag and tip with its source, and the wording audit. |
 
 ## Tuning
 
@@ -607,6 +627,7 @@ Run these in Free bag and write down the counts. They are the evaluation data th
 10. Check-in, each outcome. Turn it on and go through the questions five times to reach a standard, an easier and a light session, a rest day and the warning sign page. Confirm Enter does nothing on the last two. Play one session to the end and stop another with Esc, then open `sessions.jsonl` and check that each line matches what happened.
 11. Check-in, leaving. During a session confirm that Tab, 1 2 3 and C do nothing, that Esc stops the session and does not quit, and that after the last page the game is back in the mode and difficulty it had before and an ordinary round starts with Space. Close the window in the middle of a round and check that the last line of the log says `quit`.
 12. Check-in, deleting. Use "Delete my history" and confirm `sessions.jsonl` is gone. Turn the check-in off, press C and confirm the first page is shown again.
+13. Check-in, history. After a few check-ins open "My history" and check that each line matches what happened, newest first.
 
 ## Known limits and what has been tested
 
@@ -651,7 +672,7 @@ The recordings hold single punches with a pause between them, and the game's mai
 
 The game was run in Godot 4.4.1 against the fake sender, with full rounds of Hands, Techniques and Pads, and no script errors. The punches in those rounds came from the fake sender and a test script, not from a person.
 
-The training check-in was run in Godot 4.4.1 on Linux. `test_planner.gd` (26 checks) and `test_store.gd` (12 checks) pass. Each of the five outcomes was run from the answers to the end with `--checkin` at 8 times speed, and the log was read afterwards. A test script pressed the keys to go through every page, start a session, stop one with Esc, send the window's close request during a round, during a rest and on the suggestion page, delete the history, and turn the check-in off and on. The pages were looked at as screenshots at 1280 by 720. No person threw a punch in any of these runs.
+The training check-in was run in Godot 4.4.1 on Linux. `test_planner.gd` (26 checks), `test_store.gd` (13 checks) and `test_wording.gd` (6 checks) pass, and `eval_players.gd` matches on all 168 made-up days. Each of the five outcomes was run from the answers to the end with `--checkin` at 8 times speed, and the log was read afterwards. A test script pressed the keys to go through every page, start a session, stop one with Esc, send the window's close request during a round, during a rest and on the suggestion page, delete the history, and turn the check-in off and on. The pages were looked at as screenshots at 1280 by 720. No person threw a punch in any of these runs.
 
 ### What has not been tested
 

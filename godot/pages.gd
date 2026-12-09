@@ -13,6 +13,8 @@ extends Node
 ##                     (accept) or not (decline). It writes the log and runs the rounds.
 ##
 ## The order of pages: opt-in (first time only) -> home -> seven questions -> plan.
+## From home the player can also open their history: a list of past check-ins read from
+## the log, newest first.
 ## Turning the check-in on or off is saved at once (settings.json). Answers are not saved
 ## while the questions are being asked: Esc on a question throws them away. They are
 ## written to the log by session.gd when the player leaves the plan page.
@@ -25,9 +27,19 @@ extends Node
 const PlannerRules := preload("res://planner_rules.gd")
 const Store := preload("res://store.gd")
 
-enum Page { OPT_IN, HOME, QUESTION, PLAN }
+enum Page { OPT_IN, HOME, QUESTION, PLAN, HISTORY }
 
-const HOME_ROWS := ["Start check-in", "Delete my history", "Turn check-in off"]
+const HOME_ROWS := ["Start check-in", "My history", "Delete my history", "Turn check-in off"]
+const HISTORY_SHOWN := 8  # past check-ins on the history page; more would not fit the half
+## How each kind of plan reads in the history list.
+const KIND_NAMES := {
+	"standard": "Standard session",
+	"easier": "Easier session",
+	"light": "Light session",
+	"rest": "Rest day",
+	"see_professional": "No session, speak to a pharmacist or GP",
+}
+const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const KEY_GAP := "      "  # between two key hints on one line
 
 var showing := false
@@ -40,6 +52,7 @@ var settings := {}
 var confirming_delete := false
 var note := ""  # one line under the home rows, for example "History deleted"
 var preview := false  # opened with --page for a screenshot: the plan page does nothing
+var history: Array = []  # past check-ins, newest first, read when the history page opens
 
 @onready var game: Node2D = get_parent()
 @onready var drill: Node = get_node("../PadDrill")
@@ -101,6 +114,8 @@ func key_pressed(key: int) -> void:
 			_question_key(key)
 		Page.PLAN:
 			_plan_key(key)
+		Page.HISTORY:
+			_history_key(key)
 
 
 func _is_enter(key: int) -> bool:
@@ -143,12 +158,28 @@ func _home_key(key: int) -> void:
 				answers = {}
 				_ask(0)
 			elif row == 1:
+				_open_history()
+			elif row == 2:
 				note = ""
 				confirming_delete = true
 			else:
 				settings["planner"]["opted_in"] = false
 				Store.save_settings(settings)
 				close()
+
+
+func _open_history() -> void:
+	# Read the log every time, so the list includes the session that just ended.
+	history = Store.load_sessions()
+	history.reverse()
+	page = Page.HISTORY
+
+
+## Esc or Backspace go back to the home page, with "My history" still underlined.
+func _history_key(key: int) -> void:
+	if key == KEY_ESCAPE or key == KEY_BACKSPACE:
+		_go_home()
+		row = 1
 
 
 func _question_key(key: int) -> void:
@@ -212,6 +243,8 @@ func lines() -> Array:
 			return _home_lines()
 		Page.QUESTION:
 			return _question_lines()
+		Page.HISTORY:
+			return _history_lines()
 	return _plan_lines()
 
 
@@ -282,6 +315,52 @@ func _plan_lines() -> Array:
 	return out
 
 
+func _history_lines() -> Array:
+	var out: Array = [["heading", "My history"], ["gap", ""]]
+	if history.is_empty():
+		out.append(["text", "No check-ins saved yet."])
+	for record: Dictionary in history.slice(0, HISTORY_SHOWN):
+		out.append(["text", history_line(record)])
+	if history.size() > HISTORY_SHOWN:
+		out.append(["gap", ""])
+		out.append(["muted", "Showing the last %d of %d check-ins" % [HISTORY_SHOWN, history.size()]])
+	out.append(["gap", ""])
+	out.append(["muted", "Esc  back"])
+	return out
+
+
+## One past check-in as one line, for example
+## "7 Dec 17:15   Easier session, 4 of 4 rounds, score 312".
+## Numbers come back from the log as floats, so they are turned into whole numbers here.
+static func history_line(record: Dictionary) -> String:
+	var plan_saved: Dictionary = record.get("plan", {})
+	var kind: String = plan_saved.get("kind", "")
+	var text: String = KIND_NAMES.get(kind, "Check-in")
+	var planned: int = plan_saved.get("rounds", []).size()
+	var ended: String = record.get("ended_by", "")
+	if planned > 0:
+		if not record.get("accepted", false):
+			text += ", played freely instead"
+		else:
+			var done := int(record.get("rounds_completed", 0))
+			text += ", %d of %d rounds, score %d" % [done, planned, int(record.get("score", 0))]
+			if ended == "stopped":
+				text += ", stopped early"
+			elif ended == "quit":
+				text += ", game closed"
+	return _when(str(record.get("started", ""))) + "   " + text
+
+
+## "2026-12-07T17:15:20" -> "7 Dec 17:15". Anything else is shown as it is.
+static func _when(stamp: String) -> String:
+	var parts := stamp.split("T")
+	var date := parts[0].split("-")
+	if date.size() != 3 or parts.size() < 2:
+		return stamp
+	var month := clampi(int(date[1]), 1, 12)
+	return "%d %s %s" % [int(date[2]), MONTHS[month - 1], parts[1].substr(0, 5)]
+
+
 ## Seven option values in question order, separated by commas, as a set of answers.
 ## Returns an empty Dictionary if the text does not fit the questions.
 func parse_answers(text: String) -> Dictionary:
@@ -321,6 +400,8 @@ func open_named(page_name: String) -> void:
 		page = Page.OPT_IN
 	elif page_name == "home":
 		_go_home()
+	elif page_name == "history":
+		_open_history()
 	elif page_name.begins_with("question"):
 		answers = {}
 		_ask(clampi(int(page_name.trim_prefix("question")) - 1, 0, PlannerRules.QUESTIONS.size() - 1))

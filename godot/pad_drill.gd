@@ -42,6 +42,7 @@ const LEVELS := [
 ## How far your head must move to count as slipped, in shoulder widths, to the side asked for.
 const SLIP_NEEDED := 0.28
 
+const MAX_TRIES := 3
 const PRAISE := ["Good shot!", "Good job!", "Beautiful!", "That's it!", "Nice work!", "Just like that!"]
 const PRAISE_POWER := ["Oh, good shot!", "That's power!", "Bang! Lovely."]
 const PRAISE_SLOPPY := ["It landed, but sloppy.", "Sloppy. Tighten it up.", "Clean it up!"]
@@ -59,6 +60,9 @@ var best_evade := 0.0  # furthest the head got the right way
 var wrong_evade := 0.0  # furthest it got the wrong way
 var whooshed := false
 var repeat_combo := false
+# Failed tries at the current combination. After MAX_TRIES the coach moves on, so one
+# combination the tracker keeps missing cannot use up a whole round.
+var fails_in_a_row := 0
 var combo_sloppy := false
 var combo_power := 0.0
 var last_combo := -1
@@ -95,6 +99,7 @@ func start() -> void:
 	slips_made = 0
 	slips_total = 0
 	repeat_combo = false
+	fails_in_a_row = 0
 	last_combo = -1
 	waiting_for_name.clear()
 	_new_combo()
@@ -283,6 +288,7 @@ func _advance() -> void:
 
 
 func _complete() -> void:
+	fails_in_a_row = 0
 	combos_done += 1
 	game.combo += 1
 	game.best_combo = maxi(game.best_combo, game.combo)
@@ -309,9 +315,14 @@ func _fail(line: String) -> void:
 	game.combo = 0
 	sfx.play("wrong", -4.0)
 	trainer.present({})
-	trainer.say(line, "bad", 2.0)
 	skeleton.threat = -1.0
-	repeat_combo = true  # same combination again
+	fails_in_a_row += 1
+	# Try the same combination again, up to MAX_TRIES times, then move on to a new one.
+	repeat_combo = fails_in_a_row < MAX_TRIES
+	if not repeat_combo:
+		fails_in_a_row = 0
+		line = line.trim_suffix(" Again.") + " Next one."
+	trainer.say(line, "bad", 2.0)
 	phase = Phase.PAUSE
 	timer = setting("pause") + 0.3
 
