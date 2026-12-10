@@ -23,6 +23,7 @@ from filters import OneEuro
 from hands import HandTracker
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+MODELS = os.path.join(HERE, "models")  # MediaPipe .task files
 
 BONES = [
     (11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (11, 23), (12, 24), (23, 24),
@@ -103,11 +104,11 @@ class VideoFile:
 
 
 def find_model(name):
-    path = os.path.join(HERE, f"pose_landmarker_{name}.task")
+    path = os.path.join(MODELS, f"pose_landmarker_{name}.task")
     if os.path.exists(path):
         return path, name
     for other in ("full", "lite", "heavy"):
-        fallback = os.path.join(HERE, f"pose_landmarker_{other}.task")
+        fallback = os.path.join(MODELS, f"pose_landmarker_{other}.task")
         if os.path.exists(fallback):
             print(f"Model '{name}' not found, using '{other}'. Run: python download_model.py {name}")
             return fallback, other

@@ -5,7 +5,7 @@ But a fist coming towards the lens gets bigger in the picture, and that can be m
 without any depth estimate. The body model only gives three rough points on each hand, so
 a second MediaPipe model, the Hand Landmarker, is run to get 21 points on each hand.
 
-The hand model is optional. If hand_landmarker.task is missing, or --no-hands is given,
+The hand model is optional. If models/hand_landmarker.task is missing, or --no-hands is given,
 everything still works and the fist measurements are simply marked as not seen.
 """
 
@@ -14,7 +14,7 @@ import os
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL = os.path.join(HERE, "hand_landmarker.task")
+MODEL = os.path.join(HERE, "models", "hand_landmarker.task")
 # The wrist and the four knuckles at the base of the fingers. Their spread is used as the
 # size of the fist. The fingertips are left out because opening the hand would change it.
 PALM = [0, 5, 9, 13, 17]

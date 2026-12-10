@@ -1,4 +1,4 @@
-"""Downloads MediaPipe models next to this file.
+"""Downloads MediaPipe models into the models folder.
 
 python download_model.py            downloads the full and lite body models and the hand model (if missing)
 python download_model.py heavy      downloads the heavy body model
@@ -9,7 +9,7 @@ import os
 import sys
 import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
 BASE = "https://storage.googleapis.com/mediapipe-models/"
 BODY = BASE + "pose_landmarker/pose_landmarker_{0}/float16/latest/pose_landmarker_{0}.task"
 FILES = {
@@ -20,6 +20,7 @@ FILES = {
 }
 
 names = sys.argv[1:] or ["full", "lite", "hands"]
+os.makedirs(HERE, exist_ok=True)
 for name in names:
     if name not in FILES:
         raise SystemExit(f"Unknown model '{name}'. Choose from: {', '.join(FILES)}.")

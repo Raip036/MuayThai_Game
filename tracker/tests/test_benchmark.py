@@ -1,4 +1,4 @@
-"""Checks the recorder, the replay benchmark and the early hit. Run: python test_benchmark.py
+"""Checks the recorder, the replay benchmark and the early hit. Run from the tracker folder: python tests/test_benchmark.py
 
 A made-up person follows a recording session on the clock: guard, then one punch at each GO.
 The result is saved, loaded, replayed and scored. Like the other tests this proves the code
@@ -6,13 +6,18 @@ does what it says. It says nothing about how well a real person is tracked.
 """
 
 import os
+import sys
+
+# The tests live in tracker/tests; the code they test is one folder up.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import tempfile
 
 import numpy as np
 
 import recordings
 from detector import PunchClassifier
-from test_detector import BACK, FAST, POSES, REST, blend, frame
+from test_detector import FAST, POSES, REST, blend, frame
 from test_training import END_POSE, FPS, VirtualUser
 
 

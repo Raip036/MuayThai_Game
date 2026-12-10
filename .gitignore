@@ -11,7 +11,7 @@ tracker/logs/
 godot/.godot/
 
 # Large optional body model. Get it with: python download_model.py heavy
-tracker/pose_landmarker_heavy.task
+tracker/models/pose_landmarker_heavy.task
 
 # macOS
 .DS_Store

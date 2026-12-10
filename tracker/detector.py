@@ -7,14 +7,20 @@ How it works, in short:
    or jumping with your whole body does not count as a punch.
 2. A "stroke" is one fast movement of a hand: it starts when the wrist speeds up and
    ends when it slows down or turns back.
-3. When a stroke ends we look at where the hand went and what the elbow did:
+3. While a stroke is still moving, an "early hit" is reported as soon as it is clearly
+   a punch, so the game can react before the stroke ends (see _early_hit).
+4. When a stroke ends it is named. With a trained model (learner.py, used once you have
+   recordings) the model decides. Without one, the written rules in classify() look at
+   where the hand went and what the elbow did:
 
    straight (jab or cross)  the hand went towards the camera and the arm straightened
    hook                     the hand went across the body with the elbow still bent
    uppercut                 the hand went up and forward with the elbow still bent
 
    Dropping the hand, pulling it back, or moving it out to the side is rejected.
-4. A straight from the lead hand is a jab, from the rear hand a cross.
+5. A straight from the lead hand is a jab, from the rear hand a cross.
+6. A few checks then stop one movement counting twice (cooldown, and the other hand
+   being thrown about by the punch, see _blocked).
 
 Axes used here: x = image right, up = towards the ceiling, fwd = towards the camera.
 All numbers that decide things are in RULES below so they are easy to tune.
@@ -58,7 +64,7 @@ RULES = {
     # naming step, in _blocked. Every one of them works by refusing a punch that follows
     # another one closely, which is also what the second punch of a combination does. The
     # recordings hold single punches only, so the risk was checked two ways: made-up
-    # combinations (test_detector.py), and recorded single punches moved closer together
+    # combinations (tests/test_detector.py), and recorded single punches moved closer together
     # in time. Only rule 1 is switched on.
     #
     # Rule 1, "other hand". Two hands cannot both land inside this time (seconds). When one

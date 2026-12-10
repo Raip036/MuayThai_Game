@@ -1,4 +1,4 @@
-"""Checks training mode from end to end with a made-up person. Run: python test_training.py
+"""Checks training mode from end to end with a made-up person. Run from the tracker folder: python tests/test_training.py
 
 A "virtual user" follows the prompts of a training session and throws each punch with random
 variation and shaky tracking. The model is trained on that, then tested on new punches.
@@ -7,6 +7,11 @@ about a real person: for that, read the accuracy that collect.py prints after yo
 """
 
 import os
+import sys
+
+# The tests live in tracker/tests; the code they test is one folder up.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import tempfile
 
 import numpy as np

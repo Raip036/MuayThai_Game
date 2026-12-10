@@ -11,7 +11,6 @@ Examples from every session are added together, so run it again any time to impr
 """
 
 import argparse
-import time
 
 import cv2
 import mediapipe as mp

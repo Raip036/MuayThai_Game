@@ -1,8 +1,14 @@
-"""Checks for the punch rules using made-up body positions. Run: python test_detector.py
+"""Checks for the punch rules using made-up body positions. Run from the tracker folder: python tests/test_detector.py
 
 These use ideal, noise-free movements. They prove the logic does what it says; they do not
 prove it works on a real person. Use the testing checklist in the README for that.
 """
+
+import os
+import sys
+
+# The tests live in tracker/tests; the code they test is one folder up.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 
