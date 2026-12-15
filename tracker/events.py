@@ -2,6 +2,10 @@
 
 The event fields follow the MultiPlay SDK design (player_id, action_name, confidence,
 intensity, timestamp_ms). "technique", "hand" and "lead" are extra fields for this game.
+
+The first message a game receives after connecting is an "info" message that lists the
+punch names this tracker can send, so the game only asks for punches it can be given:
+    {"type": "info", "techniques": ["jab", "cross", "hook", "uppercut"]}
 """
 
 import json
@@ -12,8 +16,23 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
 
+# Every punch name an event can carry in "technique", apart from "punch" (a punch whose
+# type was unclear). The written rules can produce the first four. A trained model can
+# produce the last three only if it was trained on examples of them.
+ALL_TECHNIQUES = ["jab", "cross", "hook", "uppercut", "shovel", "overhand", "hammer"]
+RULE_TECHNIQUES = ALL_TECHNIQUES[:4]
+
+
+def info_message(techniques):
+    """The message that tells the game which punches it can expect. Always in the order of
+    ALL_TECHNIQUES, whatever order they were given in."""
+    return {"type": "info", "techniques": [name for name in ALL_TECHNIQUES if name in techniques]}
+
+
 class EventServer:
-    def __init__(self, port=8765, host="127.0.0.1"):
+    def __init__(self, port=8765, host="127.0.0.1", techniques=RULE_TECHNIQUES):
+        """techniques: the punch names this tracker can produce, sent to each game as it connects."""
+        self._info = json.dumps(info_message(techniques), separators=(",", ":"))
         self._clients = set()
         self._lock = threading.Lock()
         try:
@@ -26,6 +45,11 @@ class EventServer:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     def _handler(self, websocket):
+        # Sent before the game joins the list of clients, so it is the first thing it gets.
+        try:
+            websocket.send(self._info)
+        except ConnectionClosed:
+            return
         with self._lock:
             self._clients.add(websocket)
         print("Game connected")
@@ -74,7 +98,7 @@ class EventServer:
             "id": int(hit_id),  # matches the earlier "hit" message, if there was one
             "early": bool(early),  # True if a "hit" was already sent for this punch
             "action_name": "punching_jabbing",
-            "technique": technique,  # jab, cross, hook, uppercut, or punch if unclear
+            "technique": technique,  # one of ALL_TECHNIQUES, or punch if unclear
             "hand": hand,  # left or right, the player's own
             "lead": bool(lead),  # True if thrown with the front hand
             "confidence": round(float(confidence), 2),

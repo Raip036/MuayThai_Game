@@ -1,8 +1,16 @@
 """Records a labelled session of your punches to a file, for testing and for training.
 
 Run:  python record.py                 15 of each punch, then 45 s of not punching (about 5 minutes)
+      python record.py --extra         the same six punches, then the extra ones: lead and rear
+                                       shovel hook, rear overhand, rear hammer fist, then 63 s of
+                                       not punching with two more prompts (about 8 minutes)
       python record.py --reps 20
       python record.py --only "jab,cross,none"
+      python record.py --only "rear overhand,rear hammer fist,none"
+
+For the extra punches the window shows one line on how to throw each. Stand so that there
+is space above your head in the picture: the overhand and the hammer fist start up there,
+and a hand that leaves the picture is not tracked.
 
 How it works. The window shows the punch and counts you in. Stand in guard. When it says
 GO, throw that punch once and come back to guard. One punch per GO, nothing in between.
@@ -25,6 +33,7 @@ from mediapipe.tasks.python import vision
 
 import recordings
 import train
+import training
 from collect import centred
 from hands import HandTracker
 from tracker import BONES, COLOURS, Camera, VideoFile, draw_hands, find_model
@@ -56,6 +65,9 @@ def draw(frame, points, session, t):
                   GREEN if view["go"] else GREY, -1)
     if view["count"]:
         centred(frame, view["count"], 140, 0.9, WHITE, 2)
+    if view["cue"]:
+        # How to throw an extra punch, under the count. The six basic punches have none.
+        centred(frame, view["cue"], 176, 0.7, WHITE, 2)
     if view["go"]:
         cv2.rectangle(frame, (0, 0), (w - 1, h - 1), GREEN, 10)
     step_number = min(session.index + 1, len(session.steps))
@@ -63,11 +75,25 @@ def draw(frame, points, session, t):
     cv2.putText(frame, hint, (10, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.45, GREY, 1, cv2.LINE_AA)
 
 
+def session_seconds(session):
+    """How long a session takes from start to finish, in seconds."""
+    total = 0.0
+    for step in session.steps:
+        total += recordings.COUNTDOWN
+        total += step["seconds"] if step["kind"] == "none" else step["reps"] * recordings.REP
+    return total
+
+
 def main():
     parser = argparse.ArgumentParser(description="Record a labelled session of punches")
     parser.add_argument("--reps", type=int, default=15, help="how many of each punch (default 15)")
-    parser.add_argument("--free", type=float, default=45.0, help="seconds of not punching (default 45)")
-    parser.add_argument("--only", help='comma separated, for example "jab,lead hook,none"')
+    parser.add_argument("--free", type=float,
+                        help="seconds of not punching (default 45, or 63 with the extra punches)")
+    parser.add_argument("--extra", action="store_true",
+                        help="after the six punches, also record lead and rear shovel hook, "
+                             "rear overhand and rear hammer fist")
+    parser.add_argument("--only", help='comma separated, for example "jab,lead hook,none". Names: '
+                                       + ", ".join(training.punch_names()))
     parser.add_argument("--stance", choices=["orthodox", "southpaw"], default="orthodox")
     parser.add_argument("--model", choices=["lite", "full", "heavy"], default="full")
     parser.add_argument("--camera", type=int, default=0)
@@ -77,6 +103,9 @@ def main():
     parser.add_argument("--no-window", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     only = [name.strip().lower() for name in args.only.split(",")] if args.only else None
+    unknown = [name for name in only or [] if name not in training.punch_names()]
+    if unknown:
+        raise SystemExit(f"--only does not know: {', '.join(unknown)}. Names: {', '.join(training.punch_names())}")
 
     model_path, model_name = find_model(args.model)
     landmarker = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
@@ -102,9 +131,12 @@ def main():
                     break
                 continue
             if session is None:
-                session = recordings.RecordSession(args.stance, args.reps, args.free, only, start=t)
+                session = recordings.RecordSession(args.stance, args.reps, args.free, only, start=t, extra=args.extra)
                 if session.finished:
                     raise SystemExit("Nothing to record. Check the names given to --only.")
+                if args.extra or training.wants_extra(only):
+                    asked = ", ".join(step["name"].lower() for step in session.steps if step["kind"] == "punch")
+                    print(f"This session: {asked}. About {max(1, round(session_seconds(session) / 60))} minutes.")
             aspect = frame.shape[1] / frame.shape[0]
             last_ms = max(last_ms + 1, int(t * 1000))
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)

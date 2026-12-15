@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = ["test_detector.py", "test_training.py", "test_benchmark.py"]
+FILES = ["test_detector.py", "test_training.py", "test_benchmark.py", "test_extra_punches.py"]
 
 failed = 0
 for name in FILES:

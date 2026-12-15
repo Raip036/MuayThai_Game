@@ -18,7 +18,13 @@ How it works, in short:
    uppercut                 the hand went up and forward with the elbow still bent
 
    Dropping the hand, pulling it back, or moving it out to the side is rejected.
-5. A straight from the lead hand is a jab, from the rear hand a cross.
+   The written rules only know these three. A trained model can also name a shovel hook
+   ("shovel"), an overhand and a hammer fist ("hammer") if it was trained on examples of
+   them. To tell the last two from a hand that simply drops, every stroke also records
+   how high the wrist started in the picture and how high it got (flat_up_start and
+   flat_peak_up in _finish).
+5. A straight from the lead hand is a jab, from the rear hand a cross. Every other punch
+   keeps its name and is told apart by the "lead" flag (lead hook, rear overhand).
 6. A few checks then stop one movement counting twice (cooldown, and the other hand
    being thrown about by the punch, see _blocked).
 
@@ -380,6 +386,8 @@ class PunchClassifier:
                 h.peak = h.speed
                 h.far = 0.0
                 h.far_pos, h.far_elbow, h.far_flat = h.pos, h.elbow, h.flat
+                # The highest the wrist gets in the picture during the stroke.
+                h.top_flat = max(float(h.onset_flat[1]), float(h.flat[1]))
                 h.id, self.next_id = self.next_id, self.next_id + 1
                 h.hit_sent = False
                 h.slow_frames = 0
@@ -399,6 +407,7 @@ class PunchClassifier:
 
         elif h.state == ACTIVE:
             h.peak = max(h.peak, h.speed)
+            h.top_flat = max(h.top_flat, float(h.flat[1]))
             self._track_far(h)
             if fist_now is not None:
                 h.fist_max = h.fist if h.fist_max is None else max(h.fist_max, h.fist)
@@ -557,6 +566,13 @@ class PunchClassifier:
             "fist_start": float(h.fist_start or 0.0),
             "fist_max": float(h.fist_max or 0.0),
             "fist_seen": int(h.fist_start is not None and h.fist_max is not None),
+            # Height in the flat picture, in picture shoulder widths. Where the wrist was
+            # when the stroke started, measured up from the line through the shoulders
+            # (above 0 = above the shoulders), and how far above that start it got at its
+            # highest (0 if it never rose). An overhand rises before it drops, and a hammer
+            # fist starts above the head, so these tell them from a hand that just drops.
+            "flat_up_start": float(h.onset_flat[1]),
+            "flat_peak_up": float(h.top_flat - h.onset_flat[1]),
             "intensity": self._intensity(h.peak),
             "confidence": 0.0,
         }
@@ -582,6 +598,8 @@ class PunchClassifier:
             return stroke
         h.last_accept = t
         h.last_onset, h.last_travel = h.onset_pos, stroke["travel"]
+        # A straight is sent as a jab or a cross. Every other kind keeps its own name
+        # (hook, uppercut, shovel, overhand, hammer, punch) and the "lead" flag says which hand.
         if kind == "straight":
             kind = "jab" if stroke["lead"] else "cross"
         stroke["technique"] = kind

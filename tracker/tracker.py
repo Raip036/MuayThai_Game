@@ -2,6 +2,10 @@
 
 Run:  python tracker.py
 Keys in the camera window:  + and -  change the punch threshold,  s  swaps stance,  q  quits.
+
+When a game connects it is first told which punches this tracker can name (see events.py).
+Packaged as a program with PyInstaller, the models are read from the bundle and the logs
+are written to ~/MuayThaiSim/logs (see paths.py). Run from source nothing changes.
 """
 
 import argparse
@@ -17,13 +21,15 @@ import numpy as np
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 
+import paths
 from detector import PunchClassifier
-from events import EventServer
+from events import RULE_TECHNIQUES, EventServer
 from filters import OneEuro
 from hands import HandTracker
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-MODELS = os.path.join(HERE, "models")  # MediaPipe .task files
+MODELS = paths.MODELS  # MediaPipe .task files
+# What the camera window and the console call the punches whose event name is one word.
+LONG_NAMES = {"shovel": "SHOVEL HOOK", "hammer": "HAMMER FIST"}
 
 BONES = [
     (11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (11, 23), (12, 24), (23, 24),
@@ -197,7 +203,7 @@ def punch_name(stroke):
         return technique.upper()
     if technique == "punch":
         return f"{stroke['hand'].upper()} PUNCH"
-    return ("LEAD " if stroke["lead"] else "REAR ") + technique.upper()
+    return ("LEAD " if stroke["lead"] else "REAR ") + LONG_NAMES.get(technique, technique.upper())
 
 
 def main():
@@ -236,15 +242,17 @@ def main():
         running_mode=vision.RunningMode.VIDEO,
         num_poses=1,
     ))
-    server = EventServer(port=args.port)
     # Use your trained model if there is one (made by collect.py), otherwise the written rules.
-    from learner import PunchModel
+    from learner import MODEL_PATH, PunchModel
     trained = None if args.rules else PunchModel.load()
+    # The game is told which punches to expect: the model's own, or the four the rules know.
+    server = EventServer(port=args.port, techniques=trained.techniques if trained else RULE_TECHNIQUES)
     if trained:
         threshold = args.threshold or trained.threshold
         classifier = PunchClassifier(stance=args.stance, model=trained, threshold=threshold)
         info = trained.info
         print(f"Using your trained model ({info.get('trained', '')}, tested accuracy {info.get('accuracy', 0) * 100:.0f}%).")
+        print(f"Model file: {os.path.basename(MODEL_PATH)}. It can name: {', '.join(trained.techniques)}.")
     else:
         classifier = PunchClassifier(stance=args.stance, threshold=args.threshold, angle=args.angle)
         import learner
@@ -257,8 +265,8 @@ def main():
     smoother = OneEuro()
     source = VideoFile(args.video) if args.video else Camera(args.camera, args.width, args.height, args.fps)
 
-    os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
-    log_path = os.path.join(HERE, "logs", time.strftime("session_%Y%m%d_%H%M%S.csv"))
+    os.makedirs(paths.logs_folder(), exist_ok=True)
+    log_path = os.path.join(paths.logs_folder(), time.strftime("session_%Y%m%d_%H%M%S.csv"))
     log_file = open(log_path, "w", newline="")
     log = csv.writer(log_file)
     log.writerow(["time_s", "hand", "result", "technique", "reason", "intensity", "peak_speed",

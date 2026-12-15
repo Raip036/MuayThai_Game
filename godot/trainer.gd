@@ -11,6 +11,8 @@ extends Node2D
 ## (0, 0) is the middle of his chest, just under the chin. He faces you, so his left hand is on the
 ## right of the screen. As in real pad work, your lead (left) hand goes across to his left
 ## mitt, on the right of the screen, and your rear hand goes to the mitt on the left.
+## How the mitt is held shows the punch: where it is, how it is squashed and its slant
+## (see present).
 
 const BODY_BOTTOM := 290.0  # where the drawing of his body stops
 const IMPACT_SECONDS := 0.3  # how long the ring from a punch stays on a mitt
@@ -33,11 +35,14 @@ const REST: Array[Vector2] = [Vector2(-128, 96), Vector2(128, 96)]
 const SHOULDER: Array[Vector2] = [Vector2(-118, 150), Vector2(118, 150)]
 
 # Two mitts: 0 is on the left of the screen, 1 on the right. Each has a position, a shape
-# (x and y stretch, used to show it turned sideways or face down) and a size.
+# (x and y stretch, used to show it turned sideways or face down), a turn (an angle, for a
+# mitt held at a slant) and a size.
 var pos: Array[Vector2] = [REST[0], REST[1]]
 var target_pos: Array[Vector2] = [REST[0], REST[1]]
 var shape: Array[Vector2] = [Vector2.ONE, Vector2.ONE]
 var target_shape: Array[Vector2] = [Vector2.ONE, Vector2.ONE]
+var turn: Array[float] = [0.0, 0.0]
+var target_turn: Array[float] = [0.0, 0.0]
 var size: Array[float] = [1.0, 1.0]
 var target_size: Array[float] = [1.0, 1.0]
 var push: Array[float] = [0.0, 0.0]  # how far a punch has knocked the mitt back
@@ -72,6 +77,7 @@ func present(step: Dictionary) -> void:
 	for i in 2:
 		target_pos[i] = REST[i]
 		target_shape[i] = Vector2.ONE
+		target_turn[i] = 0.0
 		target_size[i] = 1.0
 	if step.is_empty():
 		return
@@ -87,6 +93,19 @@ func present(step: Dictionary) -> void:
 		"uppercut":  # held low and face down, so you punch up into it
 			target_pos[i] = Vector2(side * 84, 178)
 			target_shape[i] = Vector2(1.0, 0.5)
+		# The punch comes across from your other side, so a slanted mitt leans its face
+		# towards the centre line, which is where the punch arrives from.
+		"shovel":  # low by the centre line and turned 45 degrees, so you dig up and across into it
+			target_pos[i] = Vector2(side * 58, 150)
+			target_shape[i] = Vector2(0.55, 1.0)
+			target_turn[i] = -side * deg_to_rad(45.0)
+		"overhand":  # high, beside his head, tipped over so the punch drops onto it
+			target_pos[i] = Vector2(side * 158, -34)
+			target_shape[i] = Vector2(1.0, 0.6)
+			target_turn[i] = -side * deg_to_rad(25.0)
+		"hammer":  # flat and face up in front of his chest, so you bring the fist down on it
+			target_pos[i] = Vector2(side * 14, 132)
+			target_shape[i] = Vector2(1.0, 0.42)
 		_:  # straight punches: square on and pushed towards you
 			target_pos[i] = Vector2(side * 104, 84)
 	target_size[i] = 1.22
@@ -145,6 +164,7 @@ func _process(delta: float) -> void:
 		var bob := Vector2(0, sin(clock * 2.1 + i * 1.7) * 3.0)
 		pos[i] = pos[i].lerp(target_pos[i] + bob, follow)
 		shape[i] = shape[i].lerp(target_shape[i], follow)
+		turn[i] = lerpf(turn[i], target_turn[i], follow)
 		size[i] = lerpf(size[i], target_size[i], follow)
 		# Spring for the knock-back.
 		push_vel[i] += (-420.0 * push[i] - 22.0 * push_vel[i]) * delta
@@ -239,7 +259,9 @@ func _arm(i: int) -> void:
 
 
 func _mitt(i: int) -> void:
-	draw_set_transform(pos[i], 0.0, _mitt_scale(i))
+	# Squash first, then turn, so a mitt held at a slant keeps its squashed shape.
+	# draw_set_transform would do it the other way round and the slant would not show.
+	draw_set_transform_matrix(Transform2D(turn[i], _mitt_scale(i), 0.0, pos[i]))
 	if i == active:
 		# A ring in the colour of the hand you should throw. It pulses in and out.
 		var pulse := 0.5 + 0.5 * sin(clock * 9.0)

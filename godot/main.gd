@@ -17,6 +17,14 @@ extends Node2D
 ## Test punches without a camera: Q jab, W cross, A lead hook, S rear hook,
 ## Z lead uppercut, X rear uppercut. Left and right arrow keys slip.
 ## In pad mode, keys 1, 2, 3 choose easy, medium or hard before the round.
+##
+## Extra punches (shovel hook, overhand, hammer fist) are switched on only when the
+## tracker says its model can name them, or when the game is started with
+##     godot --path . -- --extra-punches
+## Then Techniques asks for them, the coach calls combinations with them, and four more
+## keys throw them: D lead shovel hook, G rear shovel hook, E rear overhand,
+## R rear hammer fist. Switched off, the game plays as it did with four punches.
+## The names and keys of every punch are in punches.gd.
 
 enum Mode { FREE, HANDS, TECHNIQUES, PADS }
 # PAGE was added for the training check-in: the right half shows a page of text (a
@@ -29,6 +37,7 @@ enum State { READY, PLAYING, FINISHED, PAGE }
 signal round_finished(result: Dictionary)
 
 const Store := preload("res://store.gd")
+const Punches := preload("res://punches.gd")
 
 const MODE_NAMES := ["Free bag", "Hands", "Techniques", "Pads"]
 const MODE_KEYS := ["free", "hands", "techniques", "pads"]  # the names used in round configs and results
@@ -44,16 +53,6 @@ const MUTED := Color(0.56, 0.56, 0.56)
 const LEFT_COLOUR := Color(1.0, 0.76, 0.28)
 const RIGHT_COLOUR := Color(0.33, 0.66, 1.0)
 const BAD := Color(1.0, 0.42, 0.42)
-
-## Key -> [technique, thrown with the lead hand?]. The keyboard assumes orthodox (left lead).
-const KEY_PUNCHES := {
-	KEY_Q: ["jab", true], KEY_W: ["cross", false],
-	KEY_A: ["hook", true], KEY_S: ["hook", false],
-	KEY_Z: ["uppercut", true], KEY_X: ["uppercut", false],
-}
-const TECHNIQUE_PROMPTS := [
-	["jab", true], ["cross", false], ["hook", true], ["hook", false], ["uppercut", true], ["uppercut", false],
-]
 
 var mode := Mode.FREE
 var state := State.PLAYING
@@ -76,6 +75,11 @@ var best_combo := 0
 var total_punches := 0
 var reaction_times: Array[float] = []
 var hurt := 0.0  # 1 when a shot has just landed on you, back to 0 after HURT_SECONDS
+
+# The extra punches in use now: some of "shovel", "overhand", "hammer", or none. Empty
+# means the game plays with the original four. Set by _update_extra_punches().
+var extra_punches: Array[String] = []
+var extras_forced := false  # the game was started with --extra-punches
 
 # A short line of text the HUD shows for a moment: the punch you just threw in free bag,
 # or "Wrong hand" and "Too slow" in the prompt modes.
@@ -101,6 +105,9 @@ func _init() -> void:
 func _ready() -> void:
 	PoseReceiver.hit.connect(_on_hit)
 	PoseReceiver.strike.connect(_on_strike)
+	PoseReceiver.techniques_changed.connect(_update_extra_punches)
+	extras_forced = "--extra-punches" in OS.get_cmdline_user_args()
+	_update_extra_punches(PoseReceiver.techniques)
 	_set_mode(Mode.FREE)
 	# For testing:  godot --path . -- --mode=techniques --autostart
 	for arg in OS.get_cmdline_user_args():
@@ -141,6 +148,16 @@ func _checkin_arguments() -> void:
 			pages.run_checkin(arg.trim_prefix("--checkin="))
 		elif arg.begins_with("--page="):
 			pages.open_named(arg.trim_prefix("--page="))
+
+
+## Works out which extra punches are in use: all of them with --extra-punches (for the
+## keyboard and for testing), otherwise the ones the tracker's model can name. A prompt
+## or combination already on screen is left alone. The next one uses the new list.
+func _update_extra_punches(techniques: Array) -> void:
+	var now: Array[String] = Punches.EXTRA.duplicate() if extras_forced else Punches.extras_in(techniques)
+	if now != extra_punches:
+		extra_punches = now
+		print("Extra punches: %s" % (", ".join(extra_punches) if not extra_punches.is_empty() else "off"))
 
 
 func _notification(what: int) -> void:
@@ -185,11 +202,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if pages.showing:
 		pages.key_pressed(key)
 		return
-	if session.active() and not KEY_PUNCHES.has(key):
+	var punch: Array = Punches.key_punch(key, extra_punches)
+	if session.active() and punch.is_empty():
 		session.key_pressed(key)
 		return
-	if KEY_PUNCHES.has(key):
-		var punch: Array = KEY_PUNCHES[key]
+	if not punch.is_empty():
 		_on_strike({
 			"technique": punch[0], "lead": punch[1],
 			"hand": "left" if punch[1] else "right", "intensity": KEYBOARD_INTENSITY,
@@ -242,13 +259,7 @@ func _now() -> float:
 
 ## "Jab", "Cross", "Lead hook", "Rear uppercut", or "Left punch" when the type is unclear.
 func punch_label(info: Dictionary) -> String:
-	var technique: String = info["technique"]
-	match technique:
-		"jab", "cross":
-			return technique.capitalize()
-		"hook", "uppercut":
-			return ("Lead " if info["lead"] else "Rear ") + technique
-	return str(info["hand"]).capitalize() + " punch"
+	return Punches.label(info["technique"], info["lead"], info["hand"])
 
 
 func hand_colour(hand: String) -> Color:
@@ -430,7 +441,7 @@ func _next_prompt() -> void:
 		prompt_total = 2.0
 	else:
 		# Never ask for the same thing twice in a row.
-		var options := TECHNIQUE_PROMPTS.filter(func(p: Array) -> bool:
+		var options := Punches.prompts(extra_punches).filter(func(p: Array) -> bool:
 			return wanted.is_empty() or p[0] != wanted.get("technique") or p[1] != wanted.get("lead"))
 		var pick: Array = options.pick_random()
 		var info := {"technique": pick[0], "lead": pick[1], "hand": "left" if pick[1] else "right"}

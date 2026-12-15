@@ -4,6 +4,9 @@ A "virtual user" follows the prompts of a training session and throws each punch
 variation and shaky tracking. The model is trained on that, then tested on new punches.
 This proves the recording, labelling and training code works. It does not prove anything
 about a real person: for that, read the accuracy that collect.py prints after your session.
+
+The virtual user can also throw the extra punches (shovel hook, overhand, hammer fist).
+The checks in this file only ask for the six basic ones. test_extra_punches.py asks for all ten.
 """
 
 import os
@@ -22,7 +25,10 @@ from detector import PunchClassifier
 from test_detector import POSES, blend, frame
 
 FPS = 30
-END_POSE = {"straight": "straight", "hook": "hook", "uppercut": "uppercut"}
+END_POSE = {"straight": "straight", "hook": "hook", "uppercut": "uppercut",
+            "shovel": "shovel_end", "overhand": "overhand_end", "hammer": "hammer_end"}
+# Where the hand goes first, slowly, for the punches that are loaded before they are thrown.
+WIND_UP = {"uppercut": "low", "shovel": "shovel_low", "overhand": "overhand_top", "hammer": "hammer_top"}
 NOT_PUNCH_POSES = ["dropped", "side", "scratch", "overhead", "low"]
 
 
@@ -52,8 +58,8 @@ class VirtualUser:
         self.arms[hand] = end
 
     def punch(self, hand, label):
-        if label == "uppercut":
-            yield from self.move(hand, "low", self.rng.uniform(0.3, 0.45))
+        if label in WIND_UP:
+            yield from self.move(hand, WIND_UP[label], self.rng.uniform(0.3, 0.45))
         yield from self.move(hand, END_POSE[label], self.rng.uniform(0.12, 0.2))
         yield from self.move(hand, "guard", self.rng.uniform(0.18, 0.3))
         yield from self.move(hand, "guard", self.rng.uniform(0.8, 1.0))
@@ -65,11 +71,12 @@ class VirtualUser:
         yield from self.move(hand, "guard", self.rng.uniform(0.3, 0.6))
 
 
-def run_session(seed, reps=15, free_seconds=45.0):
+def run_session(seed, reps=15, free_seconds=45.0, extra=False):
+    """extra: the session also asks for the extra punches."""
     user = VirtualUser(seed)
     detector = PunchClassifier(threshold=training.MIN_SPEED)
     detector.aspect = 1.0
-    session = training.CollectSession("orthodox", reps, free_seconds, start=0.0)
+    session = training.CollectSession("orthodox", reps, free_seconds, start=0.0, extra=extra)
     while not session.finished:
         step = session.step
         if session.in_countdown(user.t):

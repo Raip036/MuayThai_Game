@@ -7,6 +7,7 @@ Final-year MEng project, UCL. It works end to end; so far it has only been teste
 ## What it does
 
 - **Tracks punches from a webcam.** Jab, cross, lead hook, rear hook, lead uppercut, rear uppercut. No sensors or controllers.
+- **Three more punches, new and being trained.** Shovel hook, overhand and hammer fist. The code is in, but the model has no recordings of them yet. They switch on in the game once you record them.
 - **Four modes.** Free bag (hit freely), Hands (left or right on cue), Techniques (named punch on cue), Pads (a coach calls combinations and throws shots to slip, at three difficulty levels).
 - **Learns your punches.** Record a five-minute session and the tracker trains a small model on how you punch.
 - **Training check-in (optional).** Seven quick questions about how you feel today; it suggests a standard, easier or light session, a rest day, or to speak to a pharmacist or GP, then runs the session for you.
@@ -20,7 +21,7 @@ webcam --> tracker (Python) ------------ WebSocket ----------> game (Godot)
            names it with a trained model
 ```
 
-The tracker sends a `pose` every frame, a `hit` the moment a punch is likely (so the game reacts instantly), and an `event` once the punch is named (used for scoring). The two programs only share this message format, so either can run without the other.
+The tracker sends a `pose` every frame, a `hit` the moment a punch is likely (so the game reacts instantly), and an `event` once the punch is named (used for scoring). When the game connects, the tracker first sends an `info` message listing the punches its model can name. The two programs only share this message format, so either can run without the other.
 
 ## Setup
 
@@ -31,7 +32,7 @@ cd tracker
 pip install -r requirements.txt
 ```
 
-The body and hand models are already in `tracker/models/`, and a trained punch model is in `tracker/training/`.
+MediaPipe is pinned to 0.10.32 in `requirements.txt`, the version everything here was run with. The body and hand models are already in `tracker/models/`, and a trained punch model is in `tracker/training/`.
 
 ## Run
 
@@ -45,7 +46,7 @@ The body and hand models are already in `tracker/models/`, and a trained punch m
 3. Stand back until your head and hips are in the picture. The top right of the game shows the tracker's frame rate when it is connected.
 4. Throw punches. Free bag shows the name of each one.
 
-No camera? Run `python fake_sender.py --auto` instead of the tracker, or use the keyboard punches below.
+No camera? Run `python fake_sender.py --auto` instead of the tracker (add `--extra` for the new punches), or use the keyboard punches below.
 
 ## Keys
 
@@ -58,6 +59,7 @@ No camera? Run `python fake_sender.py --auto` instead of the tracker, or use the
 | F | Full screen |
 | Esc | Quit (on a check-in page: close it; during a check-in session: stop it) |
 | Q W A S Z X | Keyboard punches: jab, cross, lead hook, rear hook, lead uppercut, rear uppercut |
+| D G E R | Lead shovel hook, rear shovel hook, rear overhand, rear hammer fist. Only when the model knows those punches. |
 | Left, Right | Slip, for testing without a camera |
 
 ## Train it on your punches
@@ -65,12 +67,13 @@ No camera? Run `python fake_sender.py --auto` instead of the tracker, or use the
 ```
 cd tracker
 python record.py          # about 5 minutes: throw each punch when asked, then retrains
+python record.py --extra  # about 8 minutes: the same, then the three new punches
 python train.py           # retrain from every recording you have
 python cross_session.py   # score on a session the model has not seen
 python benchmark.py --fair   # score within each session
 ```
 
-Every recording is kept in `tracker/training/recordings/` and all of them train one model. Close the tracker before recording, since both use the camera.
+`--extra` adds 15 each of lead shovel hook, rear shovel hook, rear overhand and rear hammer fist, and two more not-punching prompts. Once a recording has them, the model learns them and the game starts asking for them. Every recording is kept in `tracker/training/recordings/` and all of them train one model. Close the tracker before recording, since both use the camera.
 
 ## Training check-in
 
@@ -121,24 +124,36 @@ tracker/                 Python: camera, punch detection, training
   record.py, train.py    record a session, retrain the model
   benchmark.py, cross_session.py   score the model on recordings
   fake_sender.py         stand-in tracker for working without a camera
+  paths.py               where models, training files and logs are (source or packaged app)
+  tracker.spec           PyInstaller recipe for the packaged tracker
   models/                MediaPipe body and hand models
   training/              your recordings and the trained model
   tests/                 tracker tests
 godot/                   the game (Godot 4)
   main.gd                modes, keys, rounds, scoring
+  punches.gd             the list of punches: names, keys, which are new
   pad_drill.gd, trainer.gd   pad mode and the coach
   skeleton.gd, bag.gd, hud.gd, sfx.gd   drawing and sound
   planner_rules.gd, pages.gd, session.gd, store.gd   training check-in
-  tests/                 check-in tests and evaluation
+  tracker_launcher.gd    starts the packaged tracker (exported app only)
+  export_presets.cfg     Godot export settings for Windows, macOS and Linux
+  tests/                 punch list, pad combination and check-in tests
 docs/                    detailed documentation
 run_tests.sh             runs every test
 ```
+
+## Build an app
+
+The game and the tracker can be packaged so a tester opens one thing and needs no Python or Godot. The tracker is built with PyInstaller (`tracker/tracker.spec`), the game is exported from Godot (`godot/export_presets.cfg`), and the tracker folder is put beside the game, which starts and stops it by itself.
+
+This route has been proven on Linux only. The Mac and Windows builds have not been made or tested yet. The Mac build is for Apple Silicon only. The steps are in [docs/build.md](docs/build.md).
 
 ## Documentation
 
 - [docs/how-it-works.md](docs/how-it-works.md): the tracker, punch detection, the model, recordings, the message format, the game, and every setting.
 - [docs/checkin.md](docs/checkin.md): the training check-in in full.
 - [docs/results.md](docs/results.md): current numbers, tests, a manual test checklist, and limits.
+- [docs/build.md](docs/build.md): how to make a double-click app for Mac and Windows.
 - [docs/checkin_traceability.md](docs/checkin_traceability.md): the source behind each check-in rule, and a wording audit.
 - [docs/checkin_evaluation.md](docs/checkin_evaluation.md): the check-in run on six made-up players over 28 days.
 
@@ -146,6 +161,7 @@ run_tests.sh             runs every test
 
 - Tested on one person only. Another player should record their own sessions.
 - Punches only; kicks, knees and elbows are not done yet.
+- The shovel hook, overhand and hammer fist have no real recordings yet, so there are no accuracy figures for them.
 - Some early hits turn out not to be punches, which can play a pad sound for nothing in pad mode.
 - Not yet connected to the MultiPlay SDK, not yet tested seated, one-handed or on Windows.
 - The check-in has not been reviewed by a clinician; its session lengths are design choices.

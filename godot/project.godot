@@ -20,6 +20,7 @@ config/features=PackedStringArray("4.7")
 
 [autoload]
 
+TrackerLauncher="*res://tracker_launcher.gd"
 PoseReceiver="*res://pose_receiver.gd"
 
 [display]
@@ -32,4 +33,5 @@ window/stretch/mode="canvas_items"
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.078, 0.078, 0.078, 1)

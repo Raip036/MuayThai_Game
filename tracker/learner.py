@@ -1,7 +1,9 @@
 """A small classifier that learns your punches from examples.
 
 It takes the measurements of one finished hand movement (direction, distance, elbow angles,
-speed) and says which of four things it was: straight, hook, uppercut, or none (not a punch).
+speed) and says what it was: straight, hook, uppercut, shovel (shovel hook), overhand,
+hammer (hammer fist), or none (not a punch). A model only knows the classes it was shown
+examples of, so one trained on recordings of the first three punches has four classes.
 
 The method is softmax regression (also called multinomial logistic regression). It is the
 simplest model that gives a probability for each class, it trains in under a second, and
@@ -15,20 +17,38 @@ import os
 
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-# "v5": models and training mode examples saved with an earlier list of features, or
+import paths
+
+# "v6": models and training mode examples saved with an earlier list of features, or
 # labelled with the earlier rule for picking the punch, cannot be mixed in. Recordings are
 # not affected: they hold the raw points, so their examples are worked out again every time.
-MODEL_PATH = os.path.join(HERE, "training", "punch_model_v5.json")
-CLASSES = ["straight", "hook", "uppercut", "none"]
-# The raw measurements saved for every movement (see _finish in detector.py). The last five
-# (picture depth and fist size) are saved but not used by features() below. See the note there.
+# (v6 added the two height measurements at the end of RAW.)
+MODEL_PATH = os.path.join(paths.TRAINING, "punch_model_v6.json")
+# Every class a model can have, in the order they are stored. BASE_CLASSES are always in a
+# model. An extra class is only in a model that was trained on examples of it.
+CLASSES = ["straight", "hook", "uppercut", "shovel", "overhand", "hammer", "none"]
+BASE_CLASSES = ["straight", "hook", "uppercut", "none"]
+EXTRA_CLASSES = [c for c in CLASSES if c not in BASE_CLASSES]
+
+# The cut-offs that turn the model's probabilities into a decision (see PunchModel.predict).
+# A movement is rejected when "none" is the most likely class or reaches NONE_CUT.
+NONE_CUT = 0.3
+# The most likely punch is only named when its probability reaches NAME_CUT.
+NAME_CUT = 0.55
+# These two need more. Both come down from above, and so does a hand dropping back to the
+# guard, which happens far more often than either punch.
+NAME_CUT_FOR = {"overhand": 0.65, "hammer": 0.65}
+
+# The raw measurements saved for every movement (see _finish in detector.py). Picture depth
+# and fist size (depth_start to fist_seen) are saved but not used by features() below. See
+# the note there.
 RAW = ["inward", "up", "forward", "travel", "elbow_start", "elbow_end",
        "end_inward", "end_up", "end_forward", "peak_speed", "duration",
        "flat_inward", "flat_up", "fore_in_start", "fore_up_start", "fore_in_end", "fore_up_end",
        "upper_in_start", "upper_up_start", "upper_in_end", "upper_up_end",
        "reach_start", "reach_end", "turn",
-       "hand_start", "hand_end", "depth_start", "depth_end", "fist_start", "fist_max", "fist_seen"]
+       "hand_start", "hand_end", "depth_start", "depth_end", "fist_start", "fist_max", "fist_seen",
+       "flat_up_start", "flat_peak_up"]
 
 
 def features(stroke):
@@ -74,11 +94,36 @@ def features(stroke):
         # recordings where they were present (see cross_session.py for how to check). They
         # are still measured and saved, so they can be tried again when there are several
         # recordings that all have them.
+        # The last two (HEIGHT_FEATURES) are only looked at by a model that has one of the
+        # extra classes. See feature_count() below.
+        # Height in the flat picture, for the punches that come from above. Where the wrist
+        # started, measured up from the shoulder line. A hammer fist starts above the head:
+        s["flat_up_start"],
+        # How far above its start the wrist got during the movement. An overhand rises
+        # before it comes down, a cross that drops does not:
+        s["flat_peak_up"],
     ]
 
 
 # How many numbers features() gives. A saved model made for a different count cannot be used.
 FEATURE_COUNT = len(features({k: 0.0 for k in RAW}))
+# The two height features at the end of the list.
+HEIGHT_FEATURES = 2
+
+
+def feature_count(classes):
+    """How many of the numbers from features() a model with these classes looks at: all of
+    them if it has an extra class, otherwise all but the two height features.
+
+    Why a model of the six basic punches does not get them. They were added to tell an
+    overhand and a hammer fist from a hand that drops. None of the six needs them, and on
+    the three recordings made before the extra punches they cost a little: tested on a
+    session the model had not seen, it named 71, 73 and 79 of 90 with them against 74, 73
+    and 80 without (15 December 2026). That is inside the noise, but there was nothing
+    to gain, so a model without the extra classes is trained exactly as it was before."""
+    if any(c in EXTRA_CLASSES for c in classes):
+        return FEATURE_COUNT
+    return FEATURE_COUNT - HEIGHT_FEATURES
 
 
 def old_files():
@@ -86,7 +131,7 @@ def old_files():
     version saved and this one does not read (for example punch_model_v4.json)."""
     folder = os.path.dirname(MODEL_PATH)
     current = os.path.basename(MODEL_PATH)
-    version = current[len("punch_model"):-len(".json")]  # "_v5"
+    version = current[len("punch_model"):-len(".json")]  # "_v6"
     found = [p for p in glob.glob(os.path.join(folder, "punch_model*.json")) if os.path.basename(p) != current]
     found += [p for p in glob.glob(os.path.join(folder, "examples*.csv"))
               if os.path.basename(p) != "examples" + version + ".csv"]
@@ -105,6 +150,26 @@ def why_no_model():
                 "Run  python train.py  once to rebuild it from your recordings. Nothing is lost: "
                 "the recordings are kept and used again.")
     return ""
+
+
+def model_classes(counts, least=1):
+    """The classes a model trained on these examples will have. counts: how many examples
+    there are of each class. The base classes are always in. An extra class (shovel,
+    overhand, hammer) is in only if there are at least `least` examples of it, so
+    recordings made before those punches were added train the same model as before."""
+    return [c for c in CLASSES if c in BASE_CLASSES or counts.get(c, 0) >= least]
+
+
+def techniques_for(classes):
+    """The punch names a model with these classes can send to the game. A straight is sent
+    as a jab or a cross, the others under their own name."""
+    names = []
+    for c in classes:
+        if c == "straight":
+            names += ["jab", "cross"]
+        elif c != "none":
+            names.append(c)
+    return names
 
 
 def _softmax(z):
@@ -178,22 +243,44 @@ class PunchModel:
                 model = cls(json.load(f))
         except (OSError, ValueError, KeyError, TypeError):
             return None
-        if model.mean.shape != (FEATURE_COUNT,) or model.W.shape != (FEATURE_COUNT, len(model.classes)):
+        if any(c not in CLASSES for c in model.classes):
+            return None
+        count = feature_count(model.classes)
+        if model.mean.shape != (count,) or model.W.shape != (count, len(model.classes)):
             return None
         return model
 
+    @property
+    def techniques(self):
+        """The punch names this model can produce, for example ["jab", "cross", "hook"]."""
+        return techniques_for(self.classes)
+
     def probabilities(self, stroke):
-        x = (np.array(features(stroke)) - self.mean) / self.std
+        # A model without the extra classes was trained without the last two features.
+        x = (np.array(features(stroke)[:len(self.mean)]) - self.mean) / self.std
         p = _softmax((x @ self.W + self.b)[None, :])[0]
         return dict(zip(self.classes, p))
 
     def predict(self, stroke):
-        """Returns (kind, confidence). kind is "straight", "hook", "uppercut", "punch" when it
-        is a punch but the type is unsure, or None when it is not a punch."""
-        p = self.probabilities(stroke)
-        best = max(p, key=p.get)
-        if best == "none" or p.get("none", 0.0) >= 0.3:
-            return None, float(p.get("none", 0.0))
-        if p[best] < 0.55:
-            return "punch", float(p[best])
+        """Returns (kind, confidence). kind is one of the model's classes ("straight", "hook",
+        "uppercut", "shovel", "overhand", "hammer"), "punch" when it is a punch but the
+        type is unsure, or None when it is not a punch. The cut-offs are at the top of
+        this file."""
+        return decide(self.probabilities(stroke))
+
+
+def decide(p):
+    """Turns the probability of each class into (kind, confidence). See PunchModel.predict."""
+    none = float(p.get("none", 0.0))
+    best = max(p, key=p.get)
+    if best == "none" or none >= NONE_CUT:
+        return None, none
+    if p[best] >= NAME_CUT_FOR.get(best, NAME_CUT):
         return best, float(p[best])
+    # Not sure enough to name it. Usually that is still a punch, sent without a name. The
+    # classes in NAME_CUT_FOR are the exception: if "none" is the next most likely thing,
+    # the movement was probably a hand coming down, so it is rejected.
+    second = max((c for c in p if c != best), key=p.get)
+    if best in NAME_CUT_FOR and second == "none":
+        return None, none
+    return "punch", float(p[best])

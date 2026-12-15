@@ -5,6 +5,11 @@ extends Node
 ## This script decides what is asked and whether you did it. It tells the other nodes what
 ## to show: trainer.gd (the padman), skeleton.gd (the warning ring on your head), sfx.gd
 ## and main.gd, which keeps the round timer and the score.
+##
+## The choosing of combinations (combo, make_step, pick_combo and the functions near them) is
+## written as static functions that need no scene, so tests/test_punches.gd can check it.
+
+const Punches := preload("res://punches.gd")
 
 ## Combinations in order of difficulty. After a slip right the counter is usually the
 ## cross, and after a slip left the lead hook, because that is the hand you have loaded.
@@ -28,16 +33,31 @@ const COMBOS := [
 	["jab", "slip right", "rear uppercut", "lead hook"],
 	["jab", "cross", "slip left", "slip right", "cross", "lead hook", "cross"],
 ]
+## Combinations with the extra punches (see punches.gd), also in order of difficulty. One
+## is used only when every extra punch in it is switched on. They are numbered on from the
+## end of COMBOS: the first one here is combination number COMBOS.size().
+const EXTRA_COMBOS := [
+	["jab", "rear overhand"],
+	["slip right", "rear overhand"],
+	["lead shovel hook", "lead hook"],
+	["jab", "cross", "rear hammer fist"],
+	["jab", "rear shovel hook", "lead hook"],
+	["jab", "cross", "lead hook", "rear overhand"],
+]
+## With extra punches on, about this share of the calls come from EXTRA_COMBOS, so the
+## round is still mostly the ordinary combinations.
+const EXTRA_SHARE := 0.35
 ## Difficulty levels (keys 1, 2, 3 before a round). Times are in seconds.
 ##   step   time allowed for each strike
 ##   slip   from "SLIP!" to the shot arriving
 ##   call   time to read the call before the first pad comes up
 ##   pause  rest between combinations
 ##   first, last   which of the COMBOS above this level uses
+##   extras        how many of the EXTRA_COMBOS this level uses, counted from the first
 const LEVELS := [
-	{"name": "EASY", "step": 3.0, "slip": 1.4, "call": 0.9, "pause": 1.6, "first": 0, "last": 7},
-	{"name": "MEDIUM", "step": 2.2, "slip": 1.0, "call": 0.7, "pause": 1.2, "first": 2, "last": 13},
-	{"name": "HARD", "step": 1.5, "slip": 0.7, "call": 0.45, "pause": 0.8, "first": 6, "last": 17},
+	{"name": "EASY", "step": 3.0, "slip": 1.4, "call": 0.9, "pause": 1.6, "first": 0, "last": 7, "extras": 1},
+	{"name": "MEDIUM", "step": 2.2, "slip": 1.0, "call": 0.7, "pause": 1.2, "first": 2, "last": 13, "extras": 4},
+	{"name": "HARD", "step": 1.5, "slip": 0.7, "call": 0.45, "pause": 0.8, "first": 6, "last": 17, "extras": 6},
 ]
 ## How far your head must move to count as slipped, in shoulder widths, to the side asked for.
 const SLIP_NEEDED := 0.28
@@ -154,32 +174,72 @@ func _sideways() -> float:
 	return move.x
 
 
-func _step(item: String) -> Dictionary:
-	if item.begins_with("slip"):
-		return {"type": "slip", "label": item.to_upper(), "dir": 1.0 if item.ends_with("right") else -1.0}
-	var lead := not (item == "cross" or item.begins_with("rear"))
-	var technique := item.trim_prefix("lead ").trim_prefix("rear ")
+## One step of a combination, from its name: "slip left", "jab", "rear overhand" and so
+## on. The punch names are the ones in punches.gd, so the coach's call reads the same as
+## the names on screen in the other modes. A name that is not a slip or a punch gives an
+## empty Dictionary, which test_punches.gd checks never happens.
+static func make_step(item: String) -> Dictionary:
+	if item == "slip left" or item == "slip right":
+		return {"type": "slip", "label": item.to_upper(), "dir": 1.0 if item == "slip right" else -1.0}
+	var punch := Punches.from_step_name(item)
+	if punch.is_empty():
+		return {}
 	# The game assumes orthodox for which hand is the lead, like the keyboard keys do.
-	return {"type": "strike", "label": item.to_upper(), "technique": technique, "lead": lead,
-		"hand": "left" if lead else "right"}
+	return {"type": "strike", "label": item.to_upper(), "technique": punch[0], "lead": punch[1],
+		"hand": "left" if punch[1] else "right"}
+
+
+## Combination number -> its list of step names. Numbers run through COMBOS and then on
+## through EXTRA_COMBOS.
+static func combo(number: int) -> Array:
+	if number < COMBOS.size():
+		return COMBOS[number]
+	return EXTRA_COMBOS[number - COMBOS.size()]
+
+
+## The numbers of the extra combinations a level may call, given the extra punches that
+## are switched on. Empty when none are, which is how the drill stays as it was.
+static func extra_choices(for_level: int, extras: Array) -> Array[int]:
+	var out: Array[int] = []
+	for i: int in mini(LEVELS[for_level]["extras"], EXTRA_COMBOS.size()):
+		var usable := true
+		for item: String in EXTRA_COMBOS[i]:
+			var one := make_step(item)
+			if one.get("type") == "strike" and Punches.is_extra(one["technique"]) and not extras.has(one["technique"]):
+				usable = false
+		if usable:
+			out.append(COMBOS.size() + i)
+	return out
+
+
+## Chooses the next combination to call and returns its number.
+## done is how many combinations have been completed this round, last is the number of
+## the one before (-1 at the start), extras the extra punches switched on.
+static func pick_combo(for_level: int, done: int, last: int, extras: Array) -> int:
+	# Sometimes one with an extra punch, if any are allowed, but not the same twice in a row.
+	var choices := extra_choices(for_level, extras)
+	choices.erase(last)
+	if not choices.is_empty() and randf() < EXTRA_SHARE:
+		return choices.pick_random()
+	# Otherwise start at this level's easiest and unlock harder ones as combinations are
+	# completed. Pick from the few hardest unlocked so far, again never the same twice.
+	var first: int = LEVELS[for_level]["first"]
+	var top := mini(first + 1 + done / 2, LEVELS[for_level]["last"])
+	var low := maxi(top - 3, first)
+	var pick := randi_range(low, top)
+	if pick == last:
+		pick = low + (pick - low + 1) % (top - low + 1)
+	return pick
 
 
 func _new_combo() -> void:
 	if not repeat_combo:
-		# Start at this level's easiest and unlock harder ones as combinations are completed.
-		# Pick from the few hardest unlocked so far, but not the same one twice in a row.
-		var first: int = LEVELS[level]["first"]
-		var top := mini(first + 1 + combos_done / 2, LEVELS[level]["last"])
-		var low := maxi(top - 3, first)
-		var pick := randi_range(low, top)
-		if pick == last_combo:
-			pick = low + (pick - low + 1) % (top - low + 1)
-		last_combo = pick
+		last_combo = pick_combo(level, combos_done, last_combo, game.extra_punches)
 	repeat_combo = false
 	steps = []
 	var names := PackedStringArray()
-	for item: String in COMBOS[last_combo]:
-		steps.append(_step(item))
+	for item: String in combo(last_combo):
+		steps.append(make_step(item))
 		names.append(item)
 	index = 0
 	combo_sloppy = false
@@ -217,11 +277,22 @@ func _begin_step() -> void:
 ## It is counted as clean for the moment. on_strike corrects that when the name arrives.
 ## A hit from the wrong hand is ignored here, because an early hit is only a quick guess.
 ## The wrong hand fails the combination when the named punch confirms it.
+##
+## A step that asks for a shovel hook, an overhand or a hammer fist does not land here:
+## nothing is heard and the step does not move on. Early hits cannot be trusted for those
+## (see LANDS_ON_NAME in punches.gd). Raising the hand for an overhand usually sets one off
+## before the punch itself, and if that landed the step, the real punch would arrive a
+## moment later and be counted against the next step. The step waits for the named punch
+## and lands in on_strike, within the same time allowed.
+##
+## What this does not cover: a stray early hit that arrives while a step for one of the
+## four base punches is waiting for the same hand lands that step, as it always has. The
+## hand coming back up after a shovel hook can do that to the step after it.
 func on_hit(info: Dictionary) -> void:
 	if phase != Phase.STRIKE:
 		return
 	var step := steps[index]
-	if info["hand"] != step["hand"]:
+	if info["hand"] != step["hand"] or Punches.lands_on_name(step["technique"]):
 		return
 	var intensity := float(info["intensity"])
 	sfx.play("pad", lerpf(-7.0, 0.0, intensity), randf_range(0.92, 1.08))
@@ -259,11 +330,18 @@ func on_strike(info: Dictionary) -> void:
 	if info["hand"] != step["hand"]:
 		_fail("Wrong hand! I called %s." % step["label"])
 		return
+	if Punches.lands_on_name(step["technique"]) and info.get("early", false) and info["technique"] != step["technique"]:
+		# This is the name of an early hit that on_hit left alone, and it is not the punch
+		# that was called: most likely the hand being raised to throw it. Keep waiting.
+		return
 	# Right hand, and no early hit was counted for it, so it lands now. If the tracker named
 	# a different punch it still lands, but it is marked sloppy and scores less. That keeps
 	# the drill playable when the tracker misnames one.
 	var is_clean: bool = info["technique"] == step["technique"]
-	if not info.get("early", false):
+	# "early" means this punch's early hit went to on_hit, where the sound is normally
+	# played. On a step that waits for the name, on_hit ignored it, so nothing has been
+	# heard yet for this punch, early hit or not.
+	if not info.get("early", false) or Punches.lands_on_name(step["technique"]):
 		sfx.play("pad", lerpf(-7.0, 0.0, intensity), randf_range(0.92, 1.08))
 		trainer.hit(info)
 	var points := 1

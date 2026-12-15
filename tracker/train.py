@@ -1,7 +1,9 @@
 """Retrains the punch model from everything saved so far, and prints how accurate it is.
 
-It learns from two places: examples saved by training mode (training/examples_v5.csv) and
-recordings made by record.py (training/recordings/).
+It learns from two places: examples saved by training mode (training/examples_v6.csv) and
+recordings made by record.py (training/recordings/). The model is saved as
+training/punch_model_v6.json. It gets a class for each extra punch (shovel hook, overhand,
+hammer fist) that the recordings contain, and only for those.
 
 python train.py           train
 python train.py --reset   delete the training mode examples and the model, to start again
@@ -19,8 +21,14 @@ import training
 def train_all():
     """Trains from every example and recording. Returns (model data or None, report)."""
     rows = training.load_examples()
-    recorded, names = recordings.all_examples()
+    tally = {}
+    recorded, names = recordings.all_examples(tally=tally)
     lines = [f"From training mode: {len(rows)} examples. From {len(names)} recordings: {len(recorded)} examples."]
+    # How many of the recorded repetitions gave an example. A low number for one punch
+    # means the rule that picks it out (training.pick_punch) does not fit how it was thrown.
+    if tally:
+        lines.append("Repetitions used, of those recorded:  "
+                     + "   ".join(f"{name} {found} of {asked}" for name, (found, asked) in tally.items()))
     model, report = training.train(rows + recorded, info={"recordings": names})
     return model, "\n".join(lines) + "\n" + report
 

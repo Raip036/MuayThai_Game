@@ -3,6 +3,7 @@ extends Node2D
 ## above the bag and the result when a round ends. It only reads values from the game
 ## (main.gd) and the pad drill (pad_drill.gd). For the training check-in it also draws the
 ## pages that pages.gd and session.gd describe as lists of [style, text] pairs (see _page).
+## The names of the punches it writes come from main.gd, which takes them from punches.gd.
 
 const WHITE := Color(1, 1, 1)
 const MUTED := Color(0.56, 0.56, 0.56)
@@ -123,11 +124,17 @@ func _key_hints() -> void:
 	# Check-in pages and sessions write their own keys on the page.
 	if game.state == game.State.PAGE or session.active():
 		return
-	var hints := "Space reset" if free else "Space start"
-	hints += "     Tab mode     C check-in     Q W jab cross     A S hooks     Z X uppercuts"
-	if game.mode == game.Mode.PADS:
-		hints = "Difficulty: %s (1 2 3)     %s     Left Right slip" % [drill.level_name().to_lower(), hints]
-	hints += "     F full screen     Esc quit"
+	# With extra punches on, their keys are added if the line still fits: first named in
+	# full, then in a shorter form, then left out. The line is longest in Pads.
+	var hints := ""
+	for extra: String in game.Punches.key_hints(game.extra_punches):
+		hints = "Space reset" if free else "Space start"
+		hints += "     Tab mode     C check-in     Q W jab cross     A S hooks     Z X uppercuts" + extra
+		if game.mode == game.Mode.PADS:
+			hints = "Difficulty: %s (1 2 3)     %s     Left Right slip" % [drill.level_name().to_lower(), hints]
+		hints += "     F full screen     Esc quit"
+		if _width(hints) <= SCREEN.x - 2.0 * MARGIN:
+			break
 	draw_string(font, Vector2(0, 700), hints, HORIZONTAL_ALIGNMENT_CENTER, SCREEN.x, SMALL, MUTED)
 
 

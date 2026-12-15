@@ -2,6 +2,10 @@
 
 These use ideal, noise-free movements. They prove the logic does what it says; they do not
 prove it works on a real person. Use the testing checklist in the README for that.
+
+POSES also holds the wind-ups and finishes of the extra punches (shovel hook, overhand,
+hammer fist). The written rules do not name those. The checks here only cover what the
+detector measures for them. Labelling and the trained model are in test_extra_punches.py.
 """
 
 import os
@@ -30,6 +34,16 @@ POSES = {
     "scratch":   ((0.10, -0.74, -0.10), (0.30, -0.52, -0.06)),
     # The arm pushed even further out than "straight", for a punch cut into two movements.
     "long":      ((0.15, -0.50, -0.84), (0.17, -0.50, -0.46)),
+    # The extra punches, each as a wind-up and a finish.
+    # Shovel hook: the hand dips low on its own side, then drives up and in to body height.
+    "shovel_low":    ((0.26, -0.18, -0.10), (0.30, -0.24, 0.10)),
+    "shovel_end":    ((-0.04, -0.42, -0.34), (0.20, -0.26, -0.18)),
+    # Overhand: the wrist rises above the shoulder, then drops down and inward.
+    "overhand_top":  ((0.24, -1.00, -0.06), (0.32, -0.68, -0.02)),
+    "overhand_end":  ((-0.02, -0.60, -0.46), (0.16, -0.64, -0.24)),
+    # Hammer fist: from above the head (its top is at about -0.8) almost straight down to the chin.
+    "hammer_top":    ((0.10, -1.05, -0.10), (0.22, -0.78, -0.06)),
+    "hammer_end":    ((0.08, -0.62, -0.38), (0.20, -0.42, -0.20)),
 }
 
 CAMERA = 1.5  # how far the made-up camera is from the body, in metres
@@ -354,6 +368,48 @@ def test_works_at_20_frames_per_second():
     got, _ = play([REST, (FAST, "straight", "guard"), (BACK, "guard", "guard"),
                    (FAST, "guard", "straight"), (BACK, "guard", "guard"), REST], fps=20)
     assert got == [("left", "jab", True), ("right", "cross", False)], got
+
+
+def falling_stroke(strokes, hand):
+    """The stroke of this hand that came down furthest in the picture."""
+    return min((s for s in strokes if s["hand"] == hand), key=lambda s: s["flat_up"])
+
+
+def test_shovel_hook_measures_as_starting_low_and_going_up_and_in():
+    _, strokes = play([REST, (0.35, "shovel_low", "guard"), (FAST, "shovel_end", "guard"), (BACK, "guard", "guard"), REST])
+    shovel = max((s for s in strokes if s["hand"] == "left"), key=lambda s: s["flat_inward"])
+    assert shovel["flat_up_start"] < -0.3, shovel  # it starts below the shoulder line
+    assert shovel["flat_inward"] > 0.4 and shovel["flat_up"] > 0.4, shovel
+    # It only goes up, so its highest point is where it ended.
+    assert abs(shovel["flat_peak_up"] - shovel["flat_up"]) < 0.05, shovel
+
+
+def test_overhand_measures_as_starting_high_and_coming_down_and_in():
+    _, strokes = play([REST, (0.3, "guard", "overhand_top"), (FAST, "guard", "overhand_end"), (BACK, "guard", "guard"), REST])
+    rise = max((s for s in strokes if s["hand"] == "right"), key=lambda s: s["flat_up"])
+    drop = falling_stroke(strokes, "right")
+    # The wind-up rises: its highest point is well above where it started.
+    assert rise["flat_peak_up"] > 0.5 and rise["flat_up"] > 0.5, rise
+    # The punch starts above the shoulder line, comes down and goes inward. It never gets
+    # above its own start, so flat_peak_up is 0.
+    assert drop["flat_up_start"] > 0.8 and drop["flat_up"] < -0.3 and drop["flat_inward"] > 0.4, drop
+    assert drop["flat_peak_up"] < 0.05, drop
+
+
+def test_hammer_fist_measures_as_starting_above_the_head_and_falling_straight():
+    _, strokes = play([REST, (0.3, "guard", "hammer_top"), (FAST, "guard", "hammer_end"), (BACK, "guard", "guard"), REST])
+    drop = falling_stroke(strokes, "right")
+    # The head is about 1 picture shoulder width above the shoulder line.
+    assert drop["flat_up_start"] > 1.2, drop
+    assert drop["flat_up"] < -0.5 and abs(drop["flat_inward"]) < 0.2, drop
+    assert drop["flat_peak_up"] < 0.05, drop
+
+
+def test_a_guard_level_punch_has_small_height_measurements():
+    # A jab starts at guard height, a little above the shoulder line, and does not rise much.
+    _, strokes = play([REST, (FAST, "straight", "guard"), (BACK, "guard", "guard"), REST])
+    jab = [s for s in strokes if s["accepted"]][0]
+    assert 0.0 < jab["flat_up_start"] < 0.8 and 0.0 <= jab["flat_peak_up"] < 0.5, jab
 
 
 def test_fist_growing_is_measured_when_the_hand_model_sees_it():

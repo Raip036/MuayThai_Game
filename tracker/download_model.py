@@ -19,6 +19,9 @@ FILES = {
     "hands": ("hand_landmarker.task", BASE + "hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"),
 }
 
+if "--help" in sys.argv or "-h" in sys.argv:
+    print(__doc__)
+    raise SystemExit
 names = sys.argv[1:] or ["full", "lite", "hands"]
 os.makedirs(HERE, exist_ok=True)
 for name in names:

@@ -1,10 +1,16 @@
 """Pretends to be the tracker, so you can work on the game without a camera.
 
-Run:  python fake_sender.py          then type a command and press Enter
-      python fake_sender.py --auto   throws random punches by itself
+Run:  python fake_sender.py                  then type a command and press Enter
+      python fake_sender.py --auto           throws random punches by itself (the six basic ones)
+      python fake_sender.py --auto --extra   the same, with the extra punches mixed in
 
 Commands:  j jab   c cross   lh lead hook   rh rear hook   lu lead uppercut   ru rear uppercut
+           ls lead shovel hook   rs rear shovel hook   ro rear overhand   rhf rear hammer fist
            a  switch automatic punches on or off          q quit
+
+Like the tracker, it first tells a game that connects which punches it can send. It
+always lists all seven names. The typed commands for the extra punches work with or
+without --extra, which only decides what --auto throws.
 """
 
 import argparse
@@ -13,7 +19,7 @@ import random
 import threading
 import time
 
-from events import EventServer
+from events import ALL_TECHNIQUES, EventServer
 
 # A standing figure in guard, as [x, y] in the mirrored picture (your left is on the left).
 BASE = {
@@ -34,12 +40,31 @@ TARGETS = {
     "cross": ((0.47, 0.31), (0.44, 0.34)),
     "hook": ((0.53, 0.31), (0.40, 0.31)),
     "uppercut": ((0.48, 0.24), (0.42, 0.40)),
+    "shovel": ((0.49, 0.41), (0.42, 0.50)),  # up and in, to the body
+    "overhand": ((0.50, 0.21), (0.44, 0.25)),  # head height, on the centre line
+    "hammer": ((0.47, 0.24), (0.43, 0.37)),  # chin height
+}
+# Where the left wrist and elbow go first, for the punches that come down from above.
+WIND_UPS = {
+    "overhand": ((0.41, 0.13), (0.35, 0.30)),
+    "hammer": ((0.45, 0.07), (0.40, 0.23)),
 }
 HAND_POINTS = {"left": (15, 13, (17, 19, 21)), "right": (16, 14, (18, 20, 22))}
 COMMANDS = {
     "j": ("jab", True), "c": ("cross", False), "lh": ("hook", True), "rh": ("hook", False),
     "lu": ("uppercut", True), "ru": ("uppercut", False),
 }
+EXTRA_COMMANDS = {
+    "ls": ("shovel", True), "rs": ("shovel", False), "ro": ("overhand", False), "rhf": ("hammer", False),
+}
+# The real tracker gives no early hit for a movement that goes mainly downward, so these
+# two arrive as an event with "early" false. The game has to react to the event.
+NO_EARLY_HIT = ("overhand", "hammer")
+# Raising the hand to throw one of them is a fast upward movement, and that usually does
+# set off an early hit of its own, with a different id and no named punch after it. With a
+# made-up person in the tests this happened on 155 of 160 repetitions. So that is sent too,
+# this often. The game must not take that hit for the punch.
+STRAY_HIT_CHANCE = 0.9
 PUNCH_SECONDS = 0.36
 
 
@@ -51,13 +76,37 @@ def lerp(a, b, k):
     return (a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k)
 
 
+def arm_at(technique, hand, raw):
+    """Where the wrist and elbow of a punching arm are, and how far the wrist has moved from
+    the guard. raw runs from 0 to 1 over the whole punch: out in the first third, back in
+    the rest. An overhand or a hammer fist goes up to its wind-up first, then down."""
+    wrist_i, elbow_i, _ = HAND_POINTS[hand]
+    side = mirror if hand == "right" else (lambda p: p)
+    guard = (BASE[wrist_i], BASE[elbow_i])
+    target = tuple(side(p) for p in TARGETS[technique])
+    going_out = raw < 1 / 3
+    k = raw * 3 if going_out else 1 - (raw - 1 / 3) * 1.5  # out fast, back slower
+    k = max(0.0, min(1.0, k))
+    start = guard
+    if going_out and technique in WIND_UPS:
+        wind_up = tuple(side(p) for p in WIND_UPS[technique])
+        start, target, k = (guard, wind_up, k * 2) if k < 0.5 else (wind_up, target, k * 2 - 1)
+    wrist, elbow = lerp(start[0], target[0], k), lerp(start[1], target[1], k)
+    return wrist, elbow, (wrist[0] - guard[0][0], wrist[1] - guard[0][1])
+
+
 def main():
-    parser = argparse.ArgumentParser()
+    # The help text is the note at the top of this file, which lists the typed commands.
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--auto", action="store_true", help="throw random punches automatically")
+    parser.add_argument("--extra", action="store_true",
+                        help="with --auto: also throw shovel hooks, overhands and hammer fists")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
-    server = EventServer(port=args.port)
+    server = EventServer(port=args.port, techniques=ALL_TECHNIQUES)
+    commands = dict(COMMANDS, **EXTRA_COMMANDS)
+    auto_choices = list((commands if args.extra else COMMANDS).values())
     state = {"auto": args.auto, "running": True, "active": [], "next_id": 0}  # active: (hand, technique, start time)
 
     def throw(technique, lead):
@@ -67,9 +116,16 @@ def main():
         # way through the animation), then the named punch a moment later with the same id.
         state["next_id"] += 1
         number, power = state["next_id"], random.uniform(0.35, 1.0)
-        threading.Timer(PUNCH_SECONDS / 3 - 0.07, server.hit, args=(number, hand, lead, power)).start()
+        early = technique not in NO_EARLY_HIT
+        if early:
+            threading.Timer(PUNCH_SECONDS / 3 - 0.07, server.hit, args=(number, hand, lead, power)).start()
+        elif random.random() < STRAY_HIT_CHANCE:
+            # The hand going up. Its own id comes first, and the punch takes the next one.
+            server.hit(number, hand, lead, random.uniform(0.3, 0.6))
+            state["next_id"] += 1
+            number = state["next_id"]
         threading.Timer(PUNCH_SECONDS / 3, server.strike, args=(hand, technique, lead, power),
-                        kwargs={"hit_id": number, "early": True}).start()
+                        kwargs={"hit_id": number, "early": early}).start()
         print("sent", "lead" if lead else "rear", technique)
 
     def pose_loop():
@@ -80,21 +136,13 @@ def main():
             sway = 0.006 * math.sin(now * 1.7)
             state["active"] = [a for a in state["active"] if now - a[2] < PUNCH_SECONDS]
             for hand, technique, start in state["active"]:
-                k = (now - start) / PUNCH_SECONDS
-                k = k * 3 if k < 1 / 3 else 1 - (k - 1 / 3) * 1.5  # out fast, back slower
-                k = max(0.0, min(1.0, k))
                 wrist_i, elbow_i, finger_is = HAND_POINTS[hand]
-                wrist_to, elbow_to = TARGETS[technique]
-                if hand == "right":
-                    wrist_to, elbow_to = mirror(wrist_to), mirror(elbow_to)
-                move = lerp((0, 0), (wrist_to[0] - BASE[wrist_i][0], wrist_to[1] - BASE[wrist_i][1]), k)
-                points[wrist_i] = lerp(BASE[wrist_i], wrist_to, k)
-                points[elbow_i] = lerp(BASE[elbow_i], elbow_to, k)
+                points[wrist_i], points[elbow_i], move = arm_at(technique, hand, (now - start) / PUNCH_SECONDS)
                 for i in finger_is:
                     points[i] = (BASE[i][0] + move[0], BASE[i][1] + move[1])
             server.pose([[round(points[i][0] + sway, 4), round(points[i][1], 4), 1.0] for i in range(33)], aspect=4 / 3)
             if state["auto"] and now >= next_auto:
-                throw(*random.choice(list(COMMANDS.values())))
+                throw(*random.choice(auto_choices))
                 next_auto = now + random.uniform(0.5, 1.1)
             time.sleep(1 / 30)
 
@@ -108,10 +156,10 @@ def main():
             if command == "a":
                 state["auto"] = not state["auto"]
                 print("automatic punches", "on" if state["auto"] else "off")
-            elif command in COMMANDS:
-                throw(*COMMANDS[command])
+            elif command in commands:
+                throw(*commands[command])
             elif command:
-                print("Commands: j c lh rh lu ru a q")
+                print("Commands: j c lh rh lu ru ls rs ro rhf a q")
     except (EOFError, KeyboardInterrupt):
         # No keyboard (for example when run from a script): keep sending until stopped.
         try:

@@ -6,7 +6,10 @@ detector can be run over it again and scored, so "is it better now?" becomes a n
 
 A recording holds every frame's 33 body points (the flat picture and the 3D estimate) with
 its time, plus a list of windows. A window says what you were asked to do in a stretch of
-time: "one jab with the left hand between 12.4 s and 14.0 s", or "do not punch".
+time: "one jab with the left hand between 12.4 s and 14.0 s", or "do not punch". A session
+asks for the six basic punches, and with extra=True also for the extra ones (shovel hook,
+overhand, hammer fist). Scoring and training work from the windows, so they handle a
+recording with or without the extra punches.
 
 record.py makes recordings with the camera. benchmark.py scores them. train.py can also
 learn from them. This file is the logic they share.
@@ -41,18 +44,15 @@ class RecordSession:
     in it. The window is the label. It does not depend on any detector, which is what makes
     the recording a fair test for all of them."""
 
-    def __init__(self, stance="orthodox", reps=15, free_seconds=45.0, only=None, start=0.0):
+    def __init__(self, stance="orthodox", reps=15, free_seconds=45.0, only=None, start=0.0, extra=False):
+        """extra: after the six basic punches, also ask for the extra ones (training.EXTRA_PLAN)
+        and add the two extra not-punching prompts. free_seconds None means the usual
+        length for the prompts in use (see training.free_step)."""
         self.stance = stance
-        lead_hand = "left" if stance == "orthodox" else "right"
-        rear_hand = "right" if stance == "orthodox" else "left"
-        self.steps = []
-        for name, label, lead in training.PLAN:
-            if only and name.lower() not in only:
-                continue
-            self.steps.append({"kind": "punch", "name": name, "label": label, "lead": lead,
-                               "hand": lead_hand if lead else rear_hand, "reps": reps})
-        if free_seconds > 0 and (not only or "none" in only):
-            self.steps.append({"kind": "none", "name": "NOT PUNCHES", "seconds": free_seconds})
+        self.steps = training.plan_steps(stance, reps, only, extra)
+        free = training.free_step(free_seconds, only, extra)
+        if free is not None:
+            self.steps.append(free)
         self.index = 0
         self.step_start = start
         self.windows = []
@@ -120,25 +120,26 @@ class RecordSession:
         self.step_start = t
 
     def view(self, t):
-        """What to show on screen right now."""
+        """What to show on screen right now. "cue" is one line on how to throw an extra
+        punch, and is empty for the six basic ones."""
         if self.finished:
-            return {"title": "DONE", "line": "Saving...", "progress": 1.0, "count": "", "go": False}
+            return {"title": "DONE", "line": "Saving...", "progress": 1.0, "count": "", "go": False, "cue": ""}
         step = self.step
         phase, rep, inside = self._place(t)
         hand = "" if step["kind"] == "none" else f"{step['hand']} hand"
+        cue = step.get("cue", "")
         if phase == "intro":
             return {"title": f"NEXT: {step['name']}", "line": f"{hand}   starting in {int(-inside) + 1}".strip(),
-                    "progress": 0.0, "count": "", "go": False}
+                    "progress": 0.0, "count": "", "go": False, "cue": cue}
         if phase == "free":
-            slot = min(int(inside / step["seconds"] * len(training.NOT_PUNCHES)), len(training.NOT_PUNCHES) - 1)
-            return {"title": "DO NOT PUNCH", "line": training.NOT_PUNCHES[slot], "go": False,
+            return {"title": "DO NOT PUNCH", "line": training.free_prompt(step, inside), "go": False, "cue": "",
                     "progress": inside / step["seconds"], "count": f"{int(step['seconds'] - inside)} s left"}
         count = f"{min(rep + 1, step['reps'])} of {step['reps']}"
         if phase == "ready":
             return {"title": "guard up", "line": f"{step['name'].lower()} next, {hand}",
-                    "progress": inside / READY, "count": count, "go": False}
+                    "progress": inside / READY, "count": count, "go": False, "cue": cue}
         return {"title": step["name"], "line": "Throw it once, then back to guard.",
-                "progress": 1.0, "count": count, "go": True}
+                "progress": 1.0, "count": count, "go": True, "cue": cue}
 
 
 class Recording:
@@ -338,11 +339,13 @@ def report(result):
     return "\n".join(lines)
 
 
-def examples(rec, keep=None):
+def examples(rec, keep=None, tally=None):
     """Turns a recording into training examples, the same kind training mode saves.
-    In each punch window the fastest movement of the asked hand that goes towards the
-    target is the punch. That hand's other movements (wind-up, return) are "none".
-    Everything in a "do not punch" window is "none"."""
+    In each punch window, training.pick_punch chooses the punch out of the asked hand's
+    movements. That hand's other movements (wind-up, return) are "none".
+    Everything in a "do not punch" window is "none".
+    tally: an optional dictionary. For each punch name it is given [windows where a punch
+    was picked, windows asked], so the caller can say how many repetitions were usable."""
     detector = PunchClassifier(stance=rec.stance, threshold=training.MIN_SPEED)
     _, strokes = replay(rec, detector)
     strokes = [s for s in strokes if s["peak_speed"] >= training.MIN_SPEED]
@@ -356,6 +359,10 @@ def examples(rec, keep=None):
         else:
             mine = [s for s in inside if s["hand"] == window["hand"]]
             punch = training.pick_punch(mine, window["label"])
+            if tally is not None:
+                found = tally.setdefault(window["name"], [0, 0])
+                found[0] += punch is not None
+                found[1] += 1
             if punch is None:
                 continue  # nothing usable was thrown in this window
             # One punch was asked for, with one hand. Everything else in the window is not a
@@ -369,12 +376,13 @@ def examples(rec, keep=None):
     return rows
 
 
-def all_examples(folder=FOLDER):
-    """Examples from every saved recording. Returns (rows, names of the recordings)."""
+def all_examples(folder=FOLDER, tally=None):
+    """Examples from every saved recording. Returns (rows, names of the recordings).
+    tally: see examples()."""
     rows, names = [], []
     for path in all_paths(folder):
         rec = Recording.load(path)
-        rows += examples(rec)
+        rows += examples(rec, tally=tally)
         names.append(rec.name)
     return rows, names
 

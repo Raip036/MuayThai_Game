@@ -2,6 +2,8 @@
 then trains a model on them so the tracker recognises YOUR punches.
 
 Run:  python collect.py                 full session: 15 of each punch, then 45 s of not punching
+      python collect.py --extra         also the extra punches: lead and rear shovel hook, rear
+                                        overhand, rear hammer fist (and 63 s of not punching)
       python collect.py --reps 25       more of each
       python collect.py --only "lead uppercut,rear uppercut"     just the ones it gets wrong
 
@@ -69,8 +71,13 @@ def draw(frame, points, session, t):
 def main():
     parser = argparse.ArgumentParser(description="Record punch examples and train the model")
     parser.add_argument("--reps", type=int, default=15, help="how many of each punch (default 15)")
-    parser.add_argument("--free", type=float, default=45.0, help="seconds of not punching (default 45)")
-    parser.add_argument("--only", help='comma separated, for example "jab,lead hook,none"')
+    parser.add_argument("--free", type=float,
+                        help="seconds of not punching (default 45, or 63 with the extra punches)")
+    parser.add_argument("--extra", action="store_true",
+                        help="after the six punches, also ask for lead and rear shovel hook, "
+                             "rear overhand and rear hammer fist")
+    parser.add_argument("--only", help='comma separated, for example "jab,lead hook,none". Names: '
+                                       + ", ".join(training.punch_names()))
     parser.add_argument("--stance", choices=["orthodox", "southpaw"], default="orthodox")
     parser.add_argument("--model", choices=["lite", "full", "heavy"], default="full")
     parser.add_argument("--camera", type=int, default=0)
@@ -79,6 +86,9 @@ def main():
     parser.add_argument("--no-window", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     only = [name.strip().lower() for name in args.only.split(",")] if args.only else None
+    unknown = [name for name in only or [] if name not in training.punch_names()]
+    if unknown:
+        raise SystemExit(f"--only does not know: {', '.join(unknown)}. Names: {', '.join(training.punch_names())}")
 
     model_path, _ = find_model(args.model)
     landmarker = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
@@ -100,7 +110,7 @@ def main():
                     break
                 continue
             if session is None:
-                session = training.CollectSession(args.stance, args.reps, args.free, only, start=t)
+                session = training.CollectSession(args.stance, args.reps, args.free, only, start=t, extra=args.extra)
                 if session.finished:
                     raise SystemExit("Nothing to record. Check the names given to --only.")
             last_ms = max(last_ms + 1, int(t * 1000))

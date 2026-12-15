@@ -2,10 +2,16 @@
 where examples are saved, and how the model is trained from them.
 
 collect.py runs this with the camera. train.py retrains from the saved examples.
+record.py and recordings.py use the same plan of punches and the same pick_punch rule.
+
+The plan has two parts. PLAN is the six basic punches and is what a session asks for
+unless told otherwise. EXTRA_PLAN is the shovel hook, overhand and hammer fist, added with
+--extra.
 """
 
 import csv
 import json
+import math
 import os
 import time
 
@@ -13,11 +19,11 @@ import numpy as np
 
 import learner
 from detector import going_away
+import paths
 from learner import CLASSES, RAW
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-FOLDER = os.path.join(HERE, "training")
-EXAMPLES_PATH = os.path.join(FOLDER, "examples_v5.csv")
+FOLDER = paths.TRAINING
+EXAMPLES_PATH = os.path.join(FOLDER, "examples_v6.csv")
 COLUMNS = ["session", "label", "prompt", "hand", "lead"] + RAW
 
 # Movements slower than this (shoulder widths per second) are ignored while recording.
@@ -30,16 +36,92 @@ COUNTDOWN = 4.0
 PLAN = [("JAB", "straight", True), ("CROSS", "straight", False),
         ("LEAD HOOK", "hook", True), ("REAR HOOK", "hook", False),
         ("LEAD UPPERCUT", "uppercut", True), ("REAR UPPERCUT", "uppercut", False)]
+# The extra punches, asked for after the six above when a session is started with --extra.
+EXTRA_PLAN = [("LEAD SHOVEL HOOK", "shovel", True), ("REAR SHOVEL HOOK", "shovel", False),
+              ("REAR OVERHAND", "overhand", False), ("REAR HAMMER FIST", "hammer", False)]
+# One line shown with an extra punch, saying how to throw it.
+CUES = {"shovel": "up and in, to the body",
+        "overhand": "over the top, to head height",
+        "hammer": "from above the head, down to chin height"}
 # Things that are not punches. The model has to see these too, or it will call everything a punch.
 NOT_PUNCHES = ["Drop your hands, then bring them back up", "Bounce and move around in your stance",
                "Scratch your head, fix your hair", "Reach out to the side and wave",
                "Move your guard around, feint, but do not punch"]
+# Two more for a session with the extra punches. An overhand and a hammer fist come down
+# from above, so the model must also see hands coming down from above that are not punches.
+EXTRA_NOT_PUNCHES = ["Raise both hands overhead, then drop them", "Reach down to the floor and stand up"]
+# How long each not-punching prompt is shown for, when --free is not given (seconds).
+FREE_EACH = 9.0
+
+# The least a movement must measure to be taken as the punch (see pick_punch). The hook
+# and the uppercut are measured in 3D shoulder widths, the others in picture shoulder widths.
+LEAST = {"straight": 0.15, "hook": 0.3, "uppercut": 0.3, "shovel": 0.3, "overhand": 0.3, "hammer": 0.4}
+# An overhand must also come down by at least this much, so that the hand going up and
+# across before the punch is not taken for it.
+OVERHAND_DROP = 0.1
+
+
+def punch_names():
+    """Every name --only understands, in lower case: the ten punches and "none"."""
+    return [name.lower() for name, _, _ in PLAN + EXTRA_PLAN] + ["none"]
+
+
+def wants_extra(only):
+    """True when a list given to --only names one of the extra punches."""
+    return bool(only) and any(name.lower() in only for name, _, _ in EXTRA_PLAN)
+
+
+def plan_steps(stance, reps, only=None, extra=False):
+    """The punch steps of a session, in order. extra adds the extra punches after the six
+    basic ones. only (a list of lower case names) keeps just those, and may name an extra
+    punch without extra being set."""
+    lead_hand = "left" if stance == "orthodox" else "right"
+    rear_hand = "right" if stance == "orthodox" else "left"
+    plan = PLAN + EXTRA_PLAN if extra or wants_extra(only) else PLAN
+    steps = []
+    for name, label, lead in plan:
+        if only and name.lower() not in only:
+            continue
+        steps.append({"kind": "punch", "name": name, "label": label, "lead": lead,
+                      "hand": lead_hand if lead else rear_hand, "reps": reps, "cue": CUES.get(label, "")})
+    return steps
+
+
+def free_step(free_seconds, only=None, extra=False):
+    """The not-punching step that ends a session, or None if there is none. free_seconds
+    None means the usual length: FREE_EACH seconds for each prompt, which is 45 seconds
+    for the five basic prompts and 63 with the two extra ones."""
+    prompts = NOT_PUNCHES + EXTRA_NOT_PUNCHES if extra or wants_extra(only) else NOT_PUNCHES
+    if free_seconds is None:
+        free_seconds = FREE_EACH * len(prompts)
+    if free_seconds <= 0 or (only and "none" not in only):
+        return None
+    return {"kind": "none", "name": "NOT PUNCHES", "seconds": free_seconds, "prompts": prompts}
+
+
+def free_prompt(step, elapsed):
+    """Which not-punching prompt to show this many seconds into the step."""
+    prompts = step["prompts"]
+    return prompts[min(int(elapsed / step["seconds"] * len(prompts)), len(prompts) - 1)]
 
 
 def away_from_target(stroke):
     """True for movements that cannot be the punch itself: down, backwards or out to the side.
     These are the wind-up before a punch and the hand coming back after it."""
     return going_away(stroke["inward"], stroke["up"], stroke["forward"])
+
+
+def fall(stroke):
+    """How far the wrist came down in the flat picture, from the highest point it reached
+    during the movement to where the movement ended. Never negative. (As everywhere in the
+    detector, "ended" means the point furthest from where the movement started.)"""
+    return stroke["flat_peak_up"] - stroke["flat_up"]
+
+
+def top(stroke):
+    """The highest point the wrist reached in the flat picture, measured up from the
+    shoulder line. Above 0 means it was above the shoulders at the start or on the way."""
+    return stroke["flat_up_start"] + stroke["flat_peak_up"]
 
 
 def pick_punch(strokes, label):
@@ -51,7 +133,21 @@ def pick_punch(strokes, label):
                  in the picture (the hand leaving the guard)
       hook       the movement that goes furthest across the body
       uppercut   the movement that goes furthest up
-    Returns the chosen stroke, or None if nothing in the repetition fits.
+      shovel     the movement that goes furthest inward and up together (a 45 degree
+                 line in the picture)
+      overhand   the movement that comes furthest down and inward together, having been
+                 above the shoulder line
+      hammer     the movement that comes furthest down, having been above the shoulder line
+    Each has a least amount (LEAST). Returns the chosen stroke, or None if nothing in the
+    repetition fits. A label that is not in this list is a mistake in the plan and raises
+    an error, so a new punch cannot be labelled by another punch's rule without anyone
+    noticing.
+
+    The last three are measured in the flat picture, like the straight. "Down" for the
+    overhand and the hammer is measured from the highest point of the movement (fall), so
+    it does not matter whether the detector saw the hand going up and coming down as one
+    movement or as two. If it saw two, the one going up has no fall and the one coming
+    down is the punch.
 
     The straight used to be "the movement where the elbow straightens most". The elbow angle
     comes from the 3D estimate, which is at its worst for an arm pointing at the camera. In
@@ -65,32 +161,40 @@ def pick_punch(strokes, label):
     stays over the shoulder in the picture, so the hand going out does not fit and the
     repetition is missed or the wrong movement is taken. If straights keep being missed,
     raise or lower the camera by a hand's width."""
+    allowed = list(strokes)
     if label == "straight":
         # In picture shoulder widths. In guard the wrist sits about 0.1 from its shoulder.
-        measure, least = (lambda s: s["reach_end"] - s["reach_start"]), 0.15
+        measure = lambda s: s["reach_end"] - s["reach_start"]
     elif label == "hook":
-        measure, least = (lambda s: s["inward"]), 0.3
+        measure = lambda s: s["inward"]
+    elif label == "uppercut":
+        measure = lambda s: s["up"]
+    elif label == "shovel":
+        measure = lambda s: (s["flat_inward"] + s["flat_up"]) / math.sqrt(2.0)
+    elif label == "overhand":
+        measure = lambda s: (s["flat_inward"] + fall(s)) / math.sqrt(2.0)
+        allowed = [s for s in strokes if top(s) > 0.0 and fall(s) >= OVERHAND_DROP]
+    elif label == "hammer":
+        measure = fall
+        allowed = [s for s in strokes if top(s) > 0.0]
     else:
-        measure, least = (lambda s: s["up"]), 0.3
-    fits = [s for s in strokes if measure(s) >= least]
+        raise ValueError(f"pick_punch has no rule for the label '{label}'. It knows: {', '.join(LEAST)}.")
+    fits = [s for s in allowed if measure(s) >= LEAST[label]]
     return max(fits, key=measure) if fits else None
 
 
 class CollectSession:
     """Walks through the plan. Feed it the detector's finished movements with update()."""
 
-    def __init__(self, stance="orthodox", reps=15, free_seconds=45.0, only=None, start=0.0):
-        lead_hand = "left" if stance == "orthodox" else "right"
-        rear_hand = "right" if stance == "orthodox" else "left"
+    def __init__(self, stance="orthodox", reps=15, free_seconds=45.0, only=None, start=0.0, extra=False):
+        """extra: also ask for the extra punches (EXTRA_PLAN) and the extra not-punching prompts."""
         self.session_id = time.strftime("%Y%m%d_%H%M%S")
-        self.steps = []
-        for name, label, lead in PLAN:
-            if only and name.lower() not in only:
-                continue
-            self.steps.append({"kind": "punch", "name": name, "label": label, "lead": lead,
-                               "hand": lead_hand if lead else rear_hand, "reps": reps, "done": 0})
-        if free_seconds > 0 and (not only or "none" in only):
-            self.steps.append({"kind": "none", "name": "NOT PUNCHES", "seconds": free_seconds, "done": 0})
+        self.steps = plan_steps(stance, reps, only, extra)
+        free = free_step(free_seconds, only, extra)
+        if free is not None:
+            self.steps.append(free)
+        for step in self.steps:
+            step["done"] = 0
         self.index = 0
         self.examples = []  # rows to save; each has a "rep" number so the last one can be undone
         self.rep_counter = 0
@@ -192,10 +296,11 @@ class CollectSession:
                     "progress": 0.0, "count": ""}
         if step["kind"] == "none":
             elapsed = t - self.phase_start - COUNTDOWN
-            slot = min(int(elapsed / step["seconds"] * len(NOT_PUNCHES)), len(NOT_PUNCHES) - 1)
-            return {"title": "DO NOT PUNCH", "line": NOT_PUNCHES[slot],
+            return {"title": "DO NOT PUNCH", "line": free_prompt(step, elapsed),
                     "progress": elapsed / step["seconds"], "count": f"{int(step['seconds'] - elapsed)} s left"}
-        return {"title": step["name"], "line": f"{hand}. Back to guard after each one.",
+        # An extra punch shows how to throw it in place of the usual reminder.
+        reminder = step["cue"].capitalize() if step["cue"] else "Back to guard after each one"
+        return {"title": step["name"], "line": f"{hand}. {reminder}.",
                 "progress": step["done"] / step["reps"], "count": f"{step['done']} of {step['reps']}"}
 
     def save(self, path=EXAMPLES_PATH):
@@ -220,36 +325,46 @@ def load_examples(path=EXAMPLES_PATH):
 
 
 def train(rows, save_to=learner.MODEL_PATH, info=None):
-    """Trains the model from example rows. Returns (model data or None, report as text)."""
+    """Trains the model from example rows. Returns (model data or None, report as text).
+    The model gets the four basic classes, plus each extra class (shovel, overhand, hammer)
+    that has at least 5 examples. Rows without any of an extra class therefore train
+    exactly the model they always did."""
     rows = [r for r in rows if r["label"] in CLASSES]
     counts = {c: sum(r["label"] == c for r in rows) for c in CLASSES}
-    lines = ["Examples:  " + "   ".join(f"{c} {counts[c]}" for c in CLASSES)]
-    usable = [c for c in CLASSES if counts[c] >= 5]
+    classes = learner.model_classes(counts, least=5)
+    lines = ["Examples:  " + "   ".join(f"{c} {counts[c]}" for c in CLASSES if c in classes or counts[c])]
+    usable = [c for c in classes if counts[c] >= 5]
     if len(usable) < 2 or counts["none"] < 5:
         lines.append("Not enough to train yet. Need at least 5 examples of 'none' and of one punch type.")
         return None, "\n".join(lines)
     for c in CLASSES:
+        if c not in classes and counts[c]:
+            lines.append(f"Left out: '{c}' has only {counts[c]} examples and needs at least 5.")
+    for c in classes:
         if counts[c] < 10:
             lines.append(f"Warning: only {counts[c]} examples of '{c}'. Aim for 20 or more.")
+    rows = [r for r in rows if r["label"] in classes]
+    counts = {c: counts[c] for c in classes}
 
-    X = np.array([learner.features(r) for r in rows])
-    y = np.array([CLASSES.index(r["label"]) for r in rows])
+    # A model without the extra classes does not look at the two height features.
+    X = np.array([learner.features(r) for r in rows])[:, :learner.feature_count(classes)]
+    y = np.array([classes.index(r["label"]) for r in rows])
 
     # How good is it? Test on examples the model was not trained on.
-    truth, guess = learner.cross_validate(X, y, len(CLASSES))
+    truth, guess = learner.cross_validate(X, y, len(classes))
     accuracy = float((truth == guess).mean())
     lines.append(f"Accuracy on examples it had not seen: {accuracy * 100:.0f}%  ({len(rows)} examples, 5 rounds)")
     lines.append("")
     lines.append("Rows = what you threw, columns = what the model said")
-    lines.append(" " * 11 + "".join(f"{c:>10}" for c in CLASSES))
-    for i, c in enumerate(CLASSES):
-        lines.append(f"{c:>10} " + "".join(f"{int(((truth == i) & (guess == j)).sum()):>10}" for j in range(len(CLASSES))))
+    lines.append(" " * 11 + "".join(f"{c:>10}" for c in classes))
+    for i, c in enumerate(classes):
+        lines.append(f"{c:>10} " + "".join(f"{int(((truth == i) & (guess == j)).sum()):>10}" for j in range(len(classes))))
 
     mean, std = learner.scale(X)
-    W, b = learner.fit((X - mean) / std, y, len(CLASSES))
+    W, b = learner.fit((X - mean) / std, y, len(classes))
     speeds = np.array([float(r["peak_speed"]) for r in rows if r["label"] != "none"])
     data = {
-        "classes": CLASSES, "mean": mean.tolist(), "std": std.tolist(), "W": W.tolist(), "b": b.tolist(),
+        "classes": classes, "mean": mean.tolist(), "std": std.tolist(), "W": W.tolist(), "b": b.tolist(),
         # Your own speeds: a punch at your 90th percentile scores full intensity, and the
         # minimum speed for a punch is set a little under your slowest punches.
         "speed_ref": float(np.percentile(speeds, 90)),

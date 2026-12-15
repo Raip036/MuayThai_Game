@@ -7,6 +7,13 @@ venv/
 # Tracker session logs (one file per run, regenerated every time)
 tracker/logs/
 
+# PyInstaller's work folder and the packaged tracker (see docs/build.md)
+tracker/build/
+tracker/dist/
+
+# The exported game (godot/export_presets.cfg writes here)
+/build/
+
 # Godot's import cache (rebuilt when the project is opened)
 godot/.godot/
 

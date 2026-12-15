@@ -18,13 +18,14 @@ import numpy as np
 import recordings
 from detector import PunchClassifier
 from test_detector import FAST, POSES, REST, blend, frame
-from test_training import END_POSE, FPS, VirtualUser
+from test_training import END_POSE, FPS, WIND_UP, VirtualUser
 
 
-def make_recording(seed=5, reps=6, free_seconds=20.0):
-    """Plays a whole recording session with the virtual user. Returns a Recording."""
+def make_recording(seed=5, reps=6, free_seconds=20.0, extra=False):
+    """Plays a whole recording session with the virtual user. Returns a Recording.
+    extra: the session also asks for the extra punches."""
     user = VirtualUser(seed)
-    session = recordings.RecordSession("orthodox", reps, free_seconds, start=0.0)
+    session = recordings.RecordSession("orthodox", reps, free_seconds, start=0.0, extra=extra)
     times, worlds, images = [], [], []
     done = set()
 
@@ -44,8 +45,8 @@ def make_recording(seed=5, reps=6, free_seconds=20.0):
         elif view["go"] and key not in done:
             done.add(key)
             feed(user.move(step["hand"], "guard", user.rng.uniform(0.1, 0.25), vary=False))  # reaction time
-            if step["label"] == "uppercut":
-                feed(user.move(step["hand"], "low", user.rng.uniform(0.3, 0.4)))
+            if step["label"] in WIND_UP:
+                feed(user.move(step["hand"], WIND_UP[step["label"]], user.rng.uniform(0.3, 0.4)))
             feed(user.move(step["hand"], END_POSE[step["label"]], user.rng.uniform(0.12, 0.2)))
             feed(user.move(step["hand"], "guard", user.rng.uniform(0.18, 0.3)))
         else:

@@ -13,8 +13,9 @@ import os
 
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL = os.path.join(HERE, "models", "hand_landmarker.task")
+import paths
+
+MODEL = os.path.join(paths.MODELS, "hand_landmarker.task")
 # The wrist and the four knuckles at the base of the fingers. Their spread is used as the
 # size of the fist. The fingertips are left out because opening the hand would change it.
 PALM = [0, 5, 9, 13, 17]

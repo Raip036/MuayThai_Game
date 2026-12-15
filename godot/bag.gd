@@ -7,6 +7,10 @@ extends Node2D
 ##   hop     the bag jumping up when hit from below (uppercut)
 ##   squash  the bag being pushed away from you (straight punches)
 ## Each punch type pushes a different mix of these, so each one looks different.
+##
+## The bag hangs on a chain, so it cannot be pushed further down. A punch that comes down
+## on it (overhand, hammer fist) pushes hop the other way: the chain stops it at once and
+## it gives the small bounce of the chain going tight. See the hop lines in _process.
 
 const CHAIN := 92.0
 const STRAPS := 34.0
@@ -44,6 +48,12 @@ func hit(info: Dictionary, already_landed := false) -> void:
 				tilt_vel += side * 2.6 * power
 			"uppercut":  # an uppercut makes it hop
 				hop_vel -= 520.0 * power
+			"shovel":  # half of each: some swing and a smaller hop
+				angle_vel += side * 0.7 * power
+				tilt_vel += side * 1.6 * power
+				hop_vel -= 300.0 * power
+			# An overhand and a hammer fist have no early hit, so they never come this way.
+			# A shovel hook usually has none either and then takes the full push below.
 		return
 	var where := Vector2(-side * 16.0, BAG_H * 0.28)
 	match technique:
@@ -65,6 +75,24 @@ func hit(info: Dictionary, already_landed := false) -> void:
 			angle_vel += side * 0.7 * power
 			tilt_vel += side * 2.4 * power
 			where = Vector2(-side * 22.0, BAG_H * 0.9)
+		"shovel":  # up and across at 45 degrees: between a hook and an uppercut, lower on the bag
+			hop_vel -= 300.0 * power
+			angle_vel += side * 1.5 * power
+			tilt_vel += side * 3.2 * power
+			squash_vel += 2.0 * power
+			where = Vector2(-side * BAG_W * 0.36, BAG_H * 0.62)
+		"overhand":  # over the top, down and across: a heavy dent high on the bag
+			hop_vel += 420.0 * power
+			squash_vel += 9.0 * power
+			angle_vel += side * 1.7 * power
+			# It lands above the middle, so the top goes first and the bottom lags behind.
+			tilt_vel -= side * 1.2 * power
+			where = Vector2(-side * 30.0, BAG_H * 0.1)
+		"hammer":  # straight down on the top of the bag: a jolt on the chain, hardly any swing
+			hop_vel += 800.0 * power
+			squash_vel += 4.0 * power
+			angle_vel += side * 0.3 * power
+			where = Vector2(-side * 12.0, BAG_H * 0.03)
 		_:
 			squash_vel += 6.0 * power
 			angle_vel += side * 1.2 * power
