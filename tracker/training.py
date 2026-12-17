@@ -330,9 +330,15 @@ def train(rows, save_to=learner.MODEL_PATH, info=None):
     that has at least 5 examples. Rows without any of an extra class therefore train
     exactly the model they always did."""
     rows = [r for r in rows if r["label"] in CLASSES]
+    held = sum(r["label"] in learner.HELD_BACK for r in rows)
+    # Held-back punches are still recorded and kept, but taught as "none" (see learner.py).
+    rows = [dict(r, label="none") if r["label"] in learner.HELD_BACK else r for r in rows]
     counts = {c: sum(r["label"] == c for r in rows) for c in CLASSES}
     classes = learner.model_classes(counts, least=5)
     lines = ["Examples:  " + "   ".join(f"{c} {counts[c]}" for c in CLASSES if c in classes or counts[c])]
+    if held:
+        lines.append(f"Held back for now: {', '.join(learner.HELD_BACK)} ({held} examples, trained as "
+                     "'none'). See HELD_BACK in learner.py.")
     usable = [c for c in classes if counts[c] >= 5]
     if len(usable) < 2 or counts["none"] < 5:
         lines.append("Not enough to train yet. Need at least 5 examples of 'none' and of one punch type.")

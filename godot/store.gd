@@ -1,5 +1,5 @@
 extends RefCounted
-## Saving and loading for the training check-in.
+## Saving and loading for the training check-in and the best scores.
 ##
 ## WHAT IS STORED
 ##   settings.json    whether the player has turned the check-in on, and the date they last
@@ -7,6 +7,11 @@ extends RefCounted
 ##                    small JSON object, rewritten whole each time.
 ##   sessions.jsonl   one line of JSON for each snapshot of a session: the check-in answers,
 ##                    the plan that was suggested and how the session went.
+##   bests.json       the best score for each mode, for example
+##                    {"hands": 34, "techniques": 52, "pads_0": 60, "pads_1": 110}. Each pad
+##                    level has its own entry. One small JSON object, rewritten whole each
+##                    time. Scores are not health information, so they are kept apart from
+##                    the sessions and deleting one does not delete the other.
 ##
 ## WHERE
 ## In Godot's user data folder ("user://"), which is a folder for this game inside the
@@ -27,6 +32,7 @@ extends RefCounted
 
 const SETTINGS_FILE := "settings.json"
 const SESSIONS_FILE := "sessions.jsonl"
+const BESTS_FILE := "bests.json"
 const DEFAULT_SETTINGS := {"version": 1, "planner": {"opted_in": false, "notice_date": ""}}
 
 ## The folder everything is written to. Must end with "/". The tests point this at a
@@ -114,6 +120,47 @@ static func delete_sessions() -> void:
 		DirAccess.remove_absolute(data_dir + SESSIONS_FILE)
 
 
+## The saved best score for a mode, 0 when there is none.
+## mode_key is one of "hands", "techniques", "pads" ("free" has no score and always gives 0).
+## level is the pad difficulty 0, 1 or 2. It only matters for "pads": each pad level has its own best.
+static func best(mode_key: String, level: int) -> int:
+	if mode_key == "free":
+		return 0
+	var bests: Dictionary = _load_bests()
+	var key: String = _best_key(mode_key, level)
+	if not bests.has(key):
+		return 0
+	var saved: int = bests[key]
+	return saved
+
+
+## Saves score as the new best if it beats the saved one. Returns true when it was a new best.
+## A score of 0 or less, or mode_key "free", is never saved and returns false.
+static func record_best(mode_key: String, level: int, score: int) -> bool:
+	if mode_key == "free" or score <= 0:
+		return false
+	if score <= best(mode_key, level):
+		return false
+	# The file is read again here instead of being kept in memory, so a damaged file is
+	# simply replaced by a good one the next time a best is saved.
+	var bests: Dictionary = _load_bests()
+	bests[_best_key(mode_key, level)] = score
+	_ensure_dir()
+	var file: FileAccess = FileAccess.open(data_dir + BESTS_FILE, FileAccess.WRITE)
+	if file == null:
+		push_warning("Could not write best scores: %s" % error_string(FileAccess.get_open_error()))
+		return false
+	file.store_string(JSON.stringify(bests, "\t"))
+	file.close()
+	return true
+
+
+## Removes all saved best scores.
+static func delete_bests() -> void:
+	if FileAccess.file_exists(data_dir + BESTS_FILE):
+		DirAccess.remove_absolute(data_dir + BESTS_FILE)
+
+
 ## The real folder on disk, to show the player where their data is kept.
 static func data_path() -> String:
 	return ProjectSettings.globalize_path(data_dir)
@@ -127,6 +174,31 @@ static func today() -> String:
 ## The date and time now as "YYYY-MM-DDTHH:MM:SS", from the computer's clock.
 static func now_stamp() -> String:
 	return Time.get_datetime_string_from_system()
+
+
+# The name a best score is saved under. Only pads has levels, so only pads has the level
+# in its name ("pads_0", "pads_1", "pads_2"). The other modes use the mode name alone.
+static func _best_key(mode_key: String, level: int) -> String:
+	if mode_key == "pads":
+		return "pads_%d" % level
+	return mode_key
+
+
+# The saved best scores as whole numbers. A missing, empty or damaged file gives an empty
+# Dictionary. Values that are not numbers are left out, so a hand-edited file cannot make
+# best() fail. Godot's JSON parser returns every number as a float, hence the int().
+static func _load_bests() -> Dictionary:
+	var bests: Dictionary = {}
+	var path: String = data_dir + BESTS_FILE
+	if not FileAccess.file_exists(path):
+		return bests
+	var saved: Variant = _parse(FileAccess.get_file_as_string(path))
+	if not saved is Dictionary:
+		return bests
+	for key: Variant in saved:
+		if saved[key] is int or saved[key] is float:
+			bests[str(key)] = int(saved[key])
+	return bests
 
 
 # Parses JSON text. Returns null if it is not valid. JSON.new().parse() is used instead of

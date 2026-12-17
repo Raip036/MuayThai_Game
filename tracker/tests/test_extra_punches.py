@@ -23,6 +23,10 @@ import time
 
 import events
 import learner
+
+# These tests check that the code can learn all three extra punches. Which of them the real
+# model uses is a setting (learner.HELD_BACK), so it is switched off here.
+learner.HELD_BACK = []
 import recordings
 import training
 from detector import PunchClassifier

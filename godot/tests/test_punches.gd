@@ -17,6 +17,7 @@ extends SceneTree
 
 const Punches := preload("res://punches.gd")
 const PadDrill := preload("res://pad_drill.gd")
+const Trainer := preload("res://trainer.gd")
 
 const NONE: Array[String] = []
 ## How many times the random picks are repeated. Enough that a combination with a 1 in 20
@@ -50,6 +51,9 @@ func _init() -> void:
 	check("only some extras on: combinations needing the others are left out", _picks_partial())
 	check("the same combination is never picked twice in a row", _no_repeat())
 	check("the key hint line has a form without the extra keys", _hints())
+	check("a longer call gets longer to read, at every level", _call_times())
+	check("the call is written with a capital and commas", _call_words())
+	check("the call wraps between steps and loses none", _call_lines())
 	print("")
 	if failed == 0:
 		print("All %d tests passed" % passed)
@@ -384,3 +388,36 @@ func _hints() -> String:
 		if on[i].length() > on[i - 1].length():
 			problems += "the forms are not longest first; "
 	return problems
+
+
+func _call_times() -> String:
+	for level: int in PadDrill.LEVELS.size():
+		if PadDrill.call_time(level, 1) != float(PadDrill.LEVELS[level]["call"]):
+			return "level %d: a one-step call does not get the base time" % level
+		for count: int in range(2, 8):
+			if PadDrill.call_time(level, count) <= PadDrill.call_time(level, count - 1):
+				return "level %d: %d steps get no longer than %d" % [level, count, count - 1]
+		if level > 0 and PadDrill.call_time(level, 4) >= PadDrill.call_time(level - 1, 4):
+			return "level %d is not quicker than the level below" % level
+	return ""
+
+
+func _call_words() -> String:
+	var names: Array[String] = ["jab", "slip left", "lead hook"]
+	var want: Array[String] = ["Jab,", "slip left,", "lead hook"]
+	var got: Array[String] = Trainer.call_words(names)
+	return "" if got == want else "got %s" % str(got)
+
+
+func _call_lines() -> String:
+	# Seven words of width 100 with a gap of 10, in a box 340 wide: three fit on a line.
+	var widths: Array[float] = [100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]
+	var lines: Array = Trainer.call_lines(widths, 10.0, 340.0)
+	if str(lines) != "[[0, 1, 2], [3, 4, 5], [6]]":
+		return "got %s" % str(lines)
+	# One word wider than the box still gets a line of its own and is not dropped.
+	var wide: Array[float] = [500.0, 50.0]
+	if str(Trainer.call_lines(wide, 10.0, 340.0)) != "[[0], [1]]":
+		return "a wide word was lost: %s" % str(Trainer.call_lines(wide, 10.0, 340.0))
+	return ""
+

@@ -2,7 +2,8 @@ extends Node2D
 ## The game rules. Drawing is done by the child nodes: Skeleton, Bag, Trainer and Hud.
 ## The screen is two halves: you on the left, the bag or the coach on the right.
 ##
-## Four modes, changed with Tab:
+## The game opens on a menu of four cards, one for each mode (menu.gd). Tab also changes
+## the mode once you are out of the menu. The four modes:
 ##   Free bag     no prompts and no timer. Every punch is named and counted. Use this to
 ##                check the tracker is naming your punches correctly.
 ##   Hands        the screen calls Left or Right.
@@ -10,10 +11,13 @@ extends Node2D
 ##   Pads         a coach holds focus mitts, calls combinations and throws shots for you
 ##                to slip. The rules for this mode are in pad_drill.gd.
 ##
-## Keys: Space = start or reset, Tab = change mode, F = full screen on or off, Esc = quit,
+## Keys in the menu: Left and Right = choose a card, Up and Down or 1 2 3 = pad level,
+## Enter or Space = start, C = training check-in, F = full screen on or off, Esc = quit.
+## Keys in the game: Space = start or reset, Tab = change mode, M = back to the menu (not
+## while a timed round is running), F = full screen on or off, Esc = quit,
 ## C = training check-in (optional, see pages.gd and session.gd).
 ## While a check-in page is open or a check-in session is running, Esc closes the page or
-## stops the session and does not quit, and Space, Tab and 1 2 3 do nothing here.
+## stops the session and does not quit, and Space, Tab, M and 1 2 3 do nothing here.
 ## Test punches without a camera: Q jab, W cross, A lead hook, S rear hook,
 ## Z lead uppercut, X rear uppercut. Left and right arrow keys slip.
 ## In pad mode, keys 1, 2, 3 choose easy, medium or hard before the round.
@@ -29,8 +33,9 @@ extends Node2D
 enum Mode { FREE, HANDS, TECHNIQUES, PADS }
 # PAGE was added for the training check-in: the right half shows a page of text (a
 # check-in page, or the get ready, rest and done pages of a session) and no round is in
-# play. It is last so the other three keep their numbers.
-enum State { READY, PLAYING, FINISHED, PAGE }
+# play. MENU was added after it for the menu of cards (menu.gd), which covers the whole
+# screen. New states go at the end so the older ones keep their numbers.
+enum State { READY, PLAYING, FINISHED, PAGE, MENU }
 
 ## Sent when a round ends, with the same numbers as the ROUND RESULT line. session.gd
 ## listens to it to add up a planned session.
@@ -44,6 +49,9 @@ const MODE_KEYS := ["free", "hands", "techniques", "pads"]  # the names used in 
 const ROUND_SECONDS := 30.0
 const PADS_ROUND_SECONDS := 60.0
 const KEYBOARD_INTENSITY := 0.6
+# From the menu a round starts after this many seconds, so there is time to step back
+# from the keyboard and see yourself on screen before the clock runs.
+const GET_READY_SECONDS := 5.0
 const HURT_SECONDS := 0.3  # how long the red frame shows after a shot lands on you
 
 # The few colours the game uses. The other scripts repeat the ones they need.
@@ -60,7 +68,13 @@ var round_left := 0.0
 # Round length set by start_round() for a session round. 0 means "use the normal length",
 # and for Free bag it means "no timer", which is how the mode behaves outside a session.
 var custom_seconds := 0.0
+var get_ready := 0.0  # seconds until a round chosen in the menu starts by itself, 0 when not counting
 var state_before_page := State.READY  # what to go back to when a check-in page closes
+# True from when a check-in is opened from the menu until the menu is back on screen. A
+# session changes state_before_page between its rounds, so this is what remembers that
+# the game should return to the menu when the session is over.
+var menu_behind := false
+var new_best := false  # the round that just finished beat the saved best score
 var prompt_left := 0.0
 var prompt_total := 2.0
 var prompt_started := 0.0
@@ -90,12 +104,14 @@ var message_left := 0.0
 # One font for all the text. The other scripts read it from here so it is only made once.
 var font := SystemFont.new()
 
+@onready var skeleton: Node2D = $Skeleton
 @onready var bag: Node2D = $Bag
 @onready var trainer: Node2D = $Trainer
 @onready var drill: Node = $PadDrill
 @onready var sfx: Node = $Sfx
 @onready var pages: Node = $Pages
 @onready var session: Node = $Session
+@onready var menu: Node2D = $Menu
 
 
 func _init() -> void:
@@ -108,6 +124,7 @@ func _ready() -> void:
 	PoseReceiver.techniques_changed.connect(_update_extra_punches)
 	extras_forced = "--extra-punches" in OS.get_cmdline_user_args()
 	_update_extra_punches(PoseReceiver.techniques)
+	_data_dir_argument()
 	_set_mode(Mode.FREE)
 	# For testing:  godot --path . -- --mode=techniques --autostart
 	for arg in OS.get_cmdline_user_args():
@@ -117,13 +134,33 @@ func _ready() -> void:
 			_set_mode(Mode.TECHNIQUES)
 		elif arg == "--mode=pads":
 			_set_mode(Mode.PADS)
-	if "--autostart" in OS.get_cmdline_user_args() and mode != Mode.FREE:
+	if _menu_wanted():
+		# The menu goes up before the check-in arguments are read, so that a page opened
+		# by --checkin or --page together with --menu closes back to the menu.
+		if mode != Mode.FREE:
+			menu.choose_mode(MODE_KEYS[mode])
+		open_menu()
+	elif "--autostart" in OS.get_cmdline_user_args() and mode != Mode.FREE:
 		_start_round()
 	_checkin_arguments()
 
 
+## The game opens on the menu, except when it was started with one of the test arguments
+## that go straight to a mode, a round or a check-in page. Those behave as they did
+## before there was a menu. --menu asks for the menu whatever else is given.
+func _menu_wanted() -> bool:
+	var args := OS.get_cmdline_user_args()
+	if "--menu" in args:
+		return true
+	for arg in args:
+		if arg == "--autostart" or arg.begins_with("--mode=") or arg.begins_with("--checkin=") or arg.begins_with("--page="):
+			return false
+	return true
+
+
 ## Test arguments for the training check-in, after "--" like the ones above:
-##   --data-dir=<path>     where settings and the session log go (a user:// or absolute path)
+##   --data-dir=<path>     where settings, best scores and the session log go (a user://
+##                         or absolute path). Read by _data_dir_argument().
 ##   --fast                the game clock runs 8 times faster
 ##   --quit-when-done      quit when a session reaches its done page
 ##   --checkin=<answers>   skip the pages and run a check-in with these answers
@@ -132,14 +169,6 @@ func _ready() -> void:
 ## none,good,none,none,yes,yes,no
 func _checkin_arguments() -> void:
 	var args := OS.get_cmdline_user_args()
-	# The data folder first, because the other arguments read and write files.
-	for arg in args:
-		if arg.begins_with("--data-dir="):
-			var dir := arg.trim_prefix("--data-dir=")
-			if not dir.ends_with("/"):
-				dir += "/"
-			DirAccess.make_dir_recursive_absolute(dir)
-			Store.data_dir = dir
 	if "--fast" in args:
 		Engine.time_scale = 8.0
 	session.quit_when_done = "--quit-when-done" in args
@@ -148,6 +177,18 @@ func _checkin_arguments() -> void:
 			pages.run_checkin(arg.trim_prefix("--checkin="))
 		elif arg.begins_with("--page="):
 			pages.open_named(arg.trim_prefix("--page="))
+
+
+## --data-dir=<path>: where the saved files go. Read before anything else, because the
+## menu reads the best scores and the check-in arguments read and write files.
+func _data_dir_argument() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--data-dir="):
+			var dir := arg.trim_prefix("--data-dir=")
+			if not dir.ends_with("/"):
+				dir += "/"
+			DirAccess.make_dir_recursive_absolute(dir)
+			Store.data_dir = dir
 
 
 ## Works out which extra punches are in use: all of them with --extra-punches (for the
@@ -169,6 +210,15 @@ func _notification(what: int) -> void:
 func _process(delta: float) -> void:
 	hurt = maxf(hurt - delta / HURT_SECONDS, 0.0)
 	message_left = maxf(message_left - delta, 0.0)
+	if state == State.READY and get_ready > 0.0:
+		var before := ceili(get_ready)
+		get_ready -= delta
+		if get_ready <= 0.0:
+			_start_round()
+		elif mode == Mode.PADS and ceili(get_ready) != before:
+			# In Pads the coach counts you in. The other modes write it on the right (hud.gd).
+			trainer.say("Get ready. %d" % ceili(get_ready), "neutral", 2.0)
+		return
 	# Free bag has no timer, except as a session round (custom_seconds is then above 0).
 	if (mode == Mode.FREE and custom_seconds <= 0.0) or state != State.PLAYING:
 		return
@@ -202,6 +252,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if pages.showing:
 		pages.key_pressed(key)
 		return
+	if state == State.MENU:
+		# The menu takes every key, so the punch keys and Tab do nothing there.
+		if key == KEY_F:
+			_toggle_full_screen()
+		elif key == KEY_ESCAPE:
+			get_tree().quit()
+		else:
+			menu.key_pressed(key)
+		return
 	var punch: Array = Punches.key_punch(key, extra_punches)
 	if session.active() and punch.is_empty():
 		session.key_pressed(key)
@@ -225,6 +284,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mode == Mode.PADS and state != State.PLAYING:
 				drill.level = key - KEY_1
 				trainer.say(["Easy. Take your time.", "Medium. Stay sharp.", "Hard. Keep up with me."][drill.level], "neutral", 600.0)
+		KEY_M:
+			# Back to the menu, but not in the middle of a timed round. Free bag has no
+			# end, so there it works at any time.
+			if not round_running():
+				menu.choose_mode(MODE_KEYS[mode])
+				open_menu()
 		KEY_F:
 			_toggle_full_screen()
 		KEY_C:
@@ -276,8 +341,9 @@ func _show_message(text: String, colour: Color, seconds := 0.8) -> void:
 ## see and hear when a punch connects happens here, so it feels immediate. The name of the
 ## punch arrives a few frames later in _on_strike, which does the scoring.
 func _on_hit(info: Dictionary) -> void:
-	# A page of text is showing (check-in, or a rest in a session): punches do nothing.
-	if state == State.PAGE:
+	# A page of text is showing (check-in, or a rest in a session), or the menu: punches
+	# do nothing.
+	if state == State.PAGE or state == State.MENU:
 		return
 	var intensity := float(info["intensity"])
 	if mode == Mode.PADS:
@@ -292,7 +358,7 @@ func _on_hit(info: Dictionary) -> void:
 
 
 func _on_strike(info: Dictionary) -> void:
-	if state == State.PAGE:
+	if state == State.PAGE or state == State.MENU:
 		return
 	var technique: String = info["technique"]
 	var intensity := float(info["intensity"])
@@ -361,11 +427,13 @@ func _reset_counts() -> void:
 	total_punches = 0
 	reaction_times.clear()
 	message_left = 0.0
+	new_best = false
 
 
 func _set_mode(new_mode: Mode) -> void:
 	mode = new_mode
 	custom_seconds = 0.0
+	get_ready = 0.0
 	_reset_counts()
 	wanted = {}
 	state = State.PLAYING if mode == Mode.FREE else State.READY
@@ -377,15 +445,51 @@ func _set_mode(new_mode: Mode) -> void:
 
 ## The right half of the screen is the bag, or the coach in pad mode. Both are hidden when
 ## a round has finished, because the HUD writes the result there, and while a page is open.
+## The menu covers the whole screen, so while it is showing the skeleton is hidden too.
 func _show_opponent() -> void:
+	var in_menu := state == State.MENU
 	var text_there := state == State.FINISHED or state == State.PAGE
-	bag.visible = mode != Mode.PADS and not text_there
-	trainer.visible = mode == Mode.PADS and not text_there
+	bag.visible = mode != Mode.PADS and not text_there and not in_menu
+	trainer.visible = mode == Mode.PADS and not text_there and not in_menu
+	skeleton.visible = not in_menu
+	menu.visible = in_menu
+
+
+## Shows the menu of cards. Whatever was on screen (a ready screen, a result, free play)
+## is cleared away, and the next round starts from the menu.
+func open_menu() -> void:
+	drill.stop()
+	get_ready = 0.0
+	# The last round's numbers are finished with. A check-in page opened from the menu
+	# keeps the top line, and it should not show an old clock and score.
+	_reset_counts()
+	round_left = 0.0
+	custom_seconds = 0.0
+	wanted = {}
+	message_left = 0.0
+	menu_behind = false
+	state = State.MENU
+	menu.refresh()
+	_show_opponent()
+
+
+## Enter or Space on a card. mode_key is one of MODE_KEYS. Free bag has no round to
+## start, so it just goes to free play.
+func start_from_menu(mode_key: String) -> void:
+	_set_mode(MODE_KEYS.find(mode_key) as Mode)
+	if mode != Mode.FREE:
+		# Not straight away: count down on the ready screen first. Space skips the wait.
+		get_ready = GET_READY_SECONDS
+		if mode == Mode.PADS:
+			trainer.say("Get ready. %d" % ceili(GET_READY_SECONDS), "neutral", 2.0)
 
 
 ## A check-in or session page is about to be drawn in the right half.
 func open_page() -> void:
 	if state != State.PAGE:
+		if state == State.MENU:
+			menu_behind = true
+		get_ready = 0.0
 		state_before_page = state
 		state = State.PAGE
 	_show_opponent()
@@ -393,6 +497,9 @@ func open_page() -> void:
 
 ## The page has closed: carry on from where the game was.
 func close_page() -> void:
+	if state == State.PAGE and state_before_page == State.MENU:
+		open_menu()
+		return
 	if state == State.PAGE:
 		state = state_before_page
 	_show_opponent()
@@ -413,13 +520,18 @@ func stop_round() -> void:
 		_finish_round(false)
 
 
-## Back to the ordinary ready screen of a mode, used when a session is over.
+## Back to the ordinary ready screen of a mode, used when a session is over. If the
+## check-in was opened from the menu, the game goes back to the menu instead.
 func return_to(old_mode: int, old_level: int) -> void:
+	var to_menu := menu_behind
 	drill.level = old_level
 	_set_mode(old_mode as Mode)
+	if to_menu:
+		open_menu()
 
 
 func _start_round() -> void:
+	get_ready = 0.0
 	_reset_counts()
 	state = State.PLAYING
 	round_left = round_seconds()
@@ -475,6 +587,10 @@ func _finish_round(completed := true) -> void:
 		sfx.play("bell")
 	elif mode == Mode.FREE:
 		sfx.play("bell")
+	# A best score is kept for a round played to the end on its own. Rounds of a check-in
+	# session have their own lengths, and Free bag has no score to beat.
+	if completed and mode != Mode.FREE and not session.active():
+		new_best = Store.record_best(MODE_KEYS[mode], drill.level, score)
 	print("ROUND RESULT: mode=%s score=%d correct=%d wrong=%d missed=%d accuracy=%.0f%% avg_reaction=%.2fs best_combo=%d" % [
 		MODE_NAMES[mode], score, correct, wrong, missed, accuracy(), average_reaction(), best_combo])
 	var planned := round_seconds()

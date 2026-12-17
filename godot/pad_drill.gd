@@ -50,14 +50,15 @@ const EXTRA_SHARE := 0.35
 ## Difficulty levels (keys 1, 2, 3 before a round). Times are in seconds.
 ##   step   time allowed for each strike
 ##   slip   from "SLIP!" to the shot arriving
-##   call   time to read the call before the first pad comes up
+##   call   time to read the call before the first pad comes up, for a call of one step
+##   read   extra reading time for each further step in the call
 ##   pause  rest between combinations
 ##   first, last   which of the COMBOS above this level uses
 ##   extras        how many of the EXTRA_COMBOS this level uses, counted from the first
 const LEVELS := [
-	{"name": "EASY", "step": 3.0, "slip": 1.4, "call": 0.9, "pause": 1.6, "first": 0, "last": 7, "extras": 1},
-	{"name": "MEDIUM", "step": 2.2, "slip": 1.0, "call": 0.7, "pause": 1.2, "first": 2, "last": 13, "extras": 4},
-	{"name": "HARD", "step": 1.5, "slip": 0.7, "call": 0.45, "pause": 0.8, "first": 6, "last": 17, "extras": 6},
+	{"name": "EASY", "step": 3.0, "slip": 1.4, "call": 1.2, "read": 0.5, "pause": 1.6, "first": 0, "last": 7, "extras": 1},
+	{"name": "MEDIUM", "step": 2.2, "slip": 1.0, "call": 0.9, "read": 0.35, "pause": 1.2, "first": 2, "last": 13, "extras": 4},
+	{"name": "HARD", "step": 1.5, "slip": 0.7, "call": 0.6, "read": 0.2, "pause": 0.8, "first": 6, "last": 17, "extras": 6},
 ]
 ## How far your head must move to count as slipped, in shoulder widths, to the side asked for.
 const SLIP_NEEDED := 0.28
@@ -125,9 +126,17 @@ func start() -> void:
 	_new_combo()
 
 
+## Seconds the coach leaves for reading a call of this many steps before the first pad
+## comes up. Longer calls get longer, because nobody can read five steps in the time it
+## takes to read one.
+static func call_time(for_level: int, step_count: int) -> float:
+	return float(LEVELS[for_level]["call"]) + float(LEVELS[for_level]["read"]) * maxi(step_count - 1, 0)
+
+
 func stop() -> void:
 	phase = Phase.OFF
 	steps = []
+	trainer.clear_call()
 	skeleton.threat = -1.0
 	# If the round ends or the mode changes while a shot is in the air, put that mitt back too.
 	trainer.shot_result(false)
@@ -237,7 +246,7 @@ func _new_combo() -> void:
 		last_combo = pick_combo(level, combos_done, last_combo, game.extra_punches)
 	repeat_combo = false
 	steps = []
-	var names := PackedStringArray()
+	var names: Array[String] = []
 	for item: String in combo(last_combo):
 		steps.append(make_step(item))
 		names.append(item)
@@ -245,10 +254,10 @@ func _new_combo() -> void:
 	combo_sloppy = false
 	combo_power = 0.0
 	phase = Phase.CALL
-	timer = setting("call")
+	timer = call_time(level, steps.size())
 	trainer.present({})
-	var call := ", ".join(names)
-	trainer.say(call[0].to_upper() + call.substr(1) + "!", "call", 30.0)
+	# The whole combination goes in the bubble and stays there until it is over.
+	trainer.show_call(names)
 
 
 func _begin_step() -> void:
@@ -257,6 +266,7 @@ func _begin_step() -> void:
 		phase = Phase.STRIKE
 		timer = setting("step")
 		trainer.present(step)
+		trainer.call_at(index)
 	else:
 		phase = Phase.SLIP
 		shot = 0.0
@@ -269,7 +279,9 @@ func _begin_step() -> void:
 		# The shot comes from the side you are moving away from. Your right is the right of
 		# the screen (it is a mirror), so for a slip right the left-hand mitt swings.
 		trainer.throw_shot(setting("slip"), 0 if step["dir"] > 0.0 else 1)
-		trainer.say(step["label"] + "!", "shout", 30.0)
+		# The bubble keeps the whole combination, with this slip marked. The shouting face,
+		# the ring on your head and the swinging mitt say that it is coming now.
+		trainer.call_at(index, "shout")
 
 
 ## An early hit: the tracker has seen a punch landing but has not named it yet.

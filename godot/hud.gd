@@ -8,6 +8,7 @@ extends Node2D
 const WHITE := Color(1, 1, 1)
 const MUTED := Color(0.56, 0.56, 0.56)
 const BAD := Color(1.0, 0.42, 0.42)
+const AMBER := Color(1.0, 0.76, 0.28)  # main.gd's LEFT_COLOUR
 
 # Three text sizes for the whole game.
 const SMALL := 15
@@ -42,6 +43,9 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
+	# The menu (menu.gd) writes the whole screen itself.
+	if game.state == game.State.MENU:
+		return
 	_top_line()
 	_key_hints()
 	if game.state == game.State.PAGE:
@@ -111,7 +115,7 @@ func _clock() -> String:
 	var state: int = game.state_before_page if game.state == game.State.PAGE else game.state
 	if state == game.State.PLAYING:
 		seconds = ceili(maxf(game.round_left, 0.0))
-	elif state == game.State.READY:
+	elif state == game.State.READY or state == game.State.MENU:
 		seconds = int(game.round_seconds())
 	return "%d:%02d" % [seconds / 60, seconds % 60]
 
@@ -129,7 +133,7 @@ func _key_hints() -> void:
 	var hints := ""
 	for extra: String in game.Punches.key_hints(game.extra_punches):
 		hints = "Space reset" if free else "Space start"
-		hints += "     Tab mode     C check-in     Q W jab cross     A S hooks     Z X uppercuts" + extra
+		hints += "     Tab mode     M menu     C check-in     Q W jab cross     A S hooks     Z X uppercuts" + extra
 		if game.mode == game.Mode.PADS:
 			hints = "Difficulty: %s (1 2 3)     %s     Left Right slip" % [drill.level_name().to_lower(), hints]
 		hints += "     F full screen     Esc quit"
@@ -147,6 +151,10 @@ func _prompt() -> void:
 		# The name of the punch you just threw, in the colour of that hand.
 		if message_showing:
 			_right_half(game.message, PROMPT_Y, LARGE, game.message_colour)
+		return
+	if game.state == game.State.READY and game.get_ready > 0.0:
+		_right_half(str(ceili(game.get_ready)), PROMPT_Y, LARGE, WHITE)
+		_right_half("Get ready", PROMPT_Y + 34.0, SMALL, MUTED)
 		return
 	if game.state == game.State.READY:
 		_right_half("Space to start a %d second round" % int(game.round_seconds()), PROMPT_Y, MEDIUM, MUTED)
@@ -179,10 +187,13 @@ func _summary() -> void:
 	_right_half("Round over", 262, SMALL, MUTED)
 	_right_half("Score %d" % game.score, 324, LARGE, WHITE)
 	var y := 376.0
+	if game.new_best:
+		_right_half("New best", y, MEDIUM, AMBER)
+		y += 34.0
 	for line: String in lines:
 		_right_half(line, y, MEDIUM, WHITE)
 		y += 34.0
-	_right_half("Space to go again", y + 14.0, SMALL, MUTED)
+	_right_half("Space to go again     M menu", y + 14.0, SMALL, MUTED)
 
 
 ## A page of plain text in the right half, used by the training check-in. items is a list

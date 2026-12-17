@@ -3,6 +3,8 @@ extends Node2D
 ##
 ## This node only draws and animates. pad_drill.gd tells it what to do:
 ##   say(text, mood, seconds)   put words in the speech bubble
+##   show_call(names)           show a whole combination in the bubble until it is over
+##   call_at(index)             mark which step of that combination is being asked for now
 ##   present(step)              hold up the mitt for a strike ({} = both mitts at rest)
 ##   hit(info)                  a punch landed: the mitt kicks back
 ##   throw_shot(seconds, mitt)  swing a mitt (0 left of screen, 1 right) at the player's head
@@ -19,12 +21,15 @@ const IMPACT_SECONDS := 0.3  # how long the ring from a punch stays on a mitt
 const BUBBLE_WIDTH := 380.0
 const BUBBLE_BOTTOM := -196.0  # just above his hair
 const TEXT_SIZE := 22
+const CALL_SIZE := 28  # the combination is read at a glance between punches, so it is bigger
+const CALL_LINE := 38.0  # height of one line of the combination
 
 const WHITE := Color(1, 1, 1)
 const SKIN := Color(0.84, 0.64, 0.49)
 const SKIN_DARK := Color(0.7, 0.5, 0.37)
 const HAIR := Color(0.27, 0.18, 0.13)
 const DARK := Color(0.078, 0.078, 0.078)  # eyes, eyebrows, mouth and the bubble text
+const DONE := Color(0.68, 0.68, 0.68)  # steps of the combination already thrown
 const SHIRT := Color(0.4, 0.4, 0.4)
 const LEATHER := Color(0.22, 0.22, 0.22)
 const PAD_RED := Color(0.78, 0.2, 0.18)
@@ -58,6 +63,10 @@ var shot_seconds := 1.0
 var bubble := ""
 var bubble_mood := "neutral"
 var bubble_left := 0.0
+# The combination being worked through, as step names ("jab", "slip left"), and which one
+# is being asked for now. -1 while it is only being read out, before the first pad comes up.
+var called: Array[String] = []
+var called_at := -1
 var talk := 0.0  # seconds of mouth movement left
 var blink := 0.0
 var clock := 0.0
@@ -70,6 +79,26 @@ func say(text: String, mood := "neutral", seconds := 2.5) -> void:
 	bubble_mood = mood
 	bubble_left = seconds
 	talk = clampf(text.length() * 0.05, 0.4, 1.4)
+
+
+## Shows a whole combination in the bubble. It stays there while the combination is being
+## thrown, so a player who missed the call can look up and see what is left. Praise and
+## corrections (say) take the bubble over when the combination ends.
+func show_call(names: Array[String]) -> void:
+	called = names
+	called_at = -1
+	say(", ".join(names), "call", 60.0)
+
+
+## Marks the step being asked for now. Earlier steps turn grey, this one is underlined.
+func call_at(index: int, mood := "call") -> void:
+	called_at = index
+	bubble_mood = mood
+
+
+func clear_call() -> void:
+	called = []
+	called_at = -1
 
 
 func present(step: Dictionary) -> void:
@@ -283,9 +312,19 @@ func _mitt(i: int) -> void:
 func _bubble() -> void:
 	if bubble_left <= 0.0 or bubble == "":
 		return
+	if not called.is_empty() and (bubble_mood == "call" or bubble_mood == "shout"):
+		_call_bubble()
+		return
 	# A plain white box that grows upwards when the words need a second line.
 	var text_width := BUBBLE_WIDTH - 40.0
 	var text_height := font.get_multiline_string_size(bubble, HORIZONTAL_ALIGNMENT_CENTER, text_width, TEXT_SIZE).y
+	var rect := _bubble_box(text_height)
+	draw_multiline_string(font, Vector2(rect.position.x + 20.0, rect.position.y + 14.0 + font.get_ascent(TEXT_SIZE)),
+		bubble, HORIZONTAL_ALIGNMENT_CENTER, text_width, TEXT_SIZE, -1, DARK)
+
+
+## The white box and its pointer, tall enough for text of the given height.
+func _bubble_box(text_height: float) -> Rect2:
 	var rect := Rect2(-BUBBLE_WIDTH / 2.0, BUBBLE_BOTTOM - text_height - 28.0, BUBBLE_WIDTH, text_height + 28.0)
 	var box := StyleBoxFlat.new()
 	box.bg_color = WHITE
@@ -293,5 +332,66 @@ func _bubble() -> void:
 	draw_style_box(box, rect)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(-14, BUBBLE_BOTTOM - 1), Vector2(14, BUBBLE_BOTTOM - 1), Vector2(0, BUBBLE_BOTTOM + 16)]), WHITE)
-	draw_multiline_string(font, Vector2(rect.position.x + 20.0, rect.position.y + 14.0 + font.get_ascent(TEXT_SIZE)),
-		bubble, HORIZONTAL_ALIGNMENT_CENTER, text_width, TEXT_SIZE, -1, DARK)
+	return rect
+
+
+## The step names as they are written in the bubble: "Jab," "cross," "lead hook".
+static func call_words(names: Array[String]) -> Array[String]:
+	var words: Array[String] = []
+	for i in names.size():
+		var word := names[i]
+		if i == 0:
+			word = word[0].to_upper() + word.substr(1)
+		if i < names.size() - 1:
+			word += ","
+		words.append(word)
+	return words
+
+
+## Breaks the words into lines no wider than max_width. A step name such as "lead hook" is
+## never split across two lines. widths holds the width of each word, gap the space between.
+## Returns one list of word numbers for each line.
+static func call_lines(widths: Array[float], gap: float, max_width: float) -> Array:
+	var lines: Array = []
+	var line: Array[int] = []
+	var used := 0.0
+	for i in widths.size():
+		var extra := widths[i] if line.is_empty() else gap + widths[i]
+		if not line.is_empty() and used + extra > max_width:
+			lines.append(line)
+			line = []
+			used = 0.0
+			extra = widths[i]
+		line.append(i)
+		used += extra
+	if not line.is_empty():
+		lines.append(line)
+	return lines
+
+
+## The combination in the bubble: steps already done in grey, the one being asked for now
+## underlined, the rest in dark text. Before the first pad comes up nothing is marked.
+func _call_bubble() -> void:
+	var words := call_words(called)
+	var widths: Array[float] = []
+	for word in words:
+		widths.append(font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, CALL_SIZE).x)
+	var gap := font.get_string_size(" ", HORIZONTAL_ALIGNMENT_LEFT, -1, CALL_SIZE).x
+	var lines := call_lines(widths, gap, BUBBLE_WIDTH - 40.0)
+	var rect := _bubble_box(lines.size() * CALL_LINE)
+	var y := rect.position.y + 14.0 + font.get_ascent(CALL_SIZE)
+	for line: Array in lines:
+		var width := -gap
+		for i: int in line:
+			width += gap + widths[i]
+		var x := -width / 2.0
+		for i: int in line:
+			var colour := DONE if i < called_at else DARK
+			draw_string(font, Vector2(x, y), words[i], HORIZONTAL_ALIGNMENT_LEFT, -1, CALL_SIZE, colour)
+			if i == called_at:
+				# The underline stops before the comma, so it sits under the name only.
+				var name_width := font.get_string_size(words[i].trim_suffix(","), HORIZONTAL_ALIGNMENT_LEFT, -1, CALL_SIZE).x
+				draw_line(Vector2(x, y + 7.0), Vector2(x + name_width, y + 7.0), DARK, 3.0)
+			x += widths[i] + gap
+		y += CALL_LINE
+

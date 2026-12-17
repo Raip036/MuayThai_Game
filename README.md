@@ -50,10 +50,22 @@ No camera? Run `python fake_sender.py --auto` instead of the tracker (add `--ext
 
 ## Keys
 
+The game opens on a menu of four cards: Hands, Techniques, Pads and Free bag. A card shows your best score once you have one (Pads keeps one for each level, Free bag has none). After you press Enter there is a 5 second count before the round starts; Space skips it.
+
+| Key in the menu | Does |
+| --- | --- |
+| Left, Right | Choose a card |
+| Up, Down or 1 2 3 | Pad level: easy, medium, hard (Pads card only) |
+| Enter or Space | Start the round |
+| C, F, Esc | Training check-in, full screen, quit |
+
+In the game:
+
 | Key | Does |
 | --- | --- |
 | Space | Start a round |
 | Tab | Next mode |
+| M | Back to the menu (not while a timed round is running) |
 | 1 2 3 | Pad difficulty: easy, medium, hard |
 | C | Training check-in |
 | F | Full screen |
@@ -131,6 +143,7 @@ tracker/                 Python: camera, punch detection, training
   tests/                 tracker tests
 godot/                   the game (Godot 4)
   main.gd                modes, keys, rounds, scoring
+  menu.gd                the menu of four cards the game opens on
   punches.gd             the list of punches: names, keys, which are new
   pad_drill.gd, trainer.gd   pad mode and the coach
   skeleton.gd, bag.gd, hud.gd, sfx.gd   drawing and sound

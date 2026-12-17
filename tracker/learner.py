@@ -29,6 +29,14 @@ MODEL_PATH = os.path.join(paths.TRAINING, "punch_model_v6.json")
 CLASSES = ["straight", "hook", "uppercut", "shovel", "overhand", "hammer", "none"]
 BASE_CLASSES = ["straight", "hook", "uppercut", "none"]
 EXTRA_CLASSES = [c for c in CLASSES if c not in BASE_CLASSES]
+# Extra classes that are recorded but kept OUT of the model for now. Their examples are
+# trained as "none", so the movement is learned as "not one of the punches I name".
+# Why: with one real session (16 December 2026), adding overhand and hammer made the model
+# call the hand dropping back after an uppercut a hammer fist. Extra punches on the three
+# older sessions went from about 8, 4 and 12 to 37, 34 and 34 per 90, and false punches
+# while not punching rose too. The shovel hook alone did not do that. Empty this list to
+# switch them back on once more recordings exist, then check with cross_session.py.
+HELD_BACK = []
 
 # The cut-offs that turn the model's probabilities into a decision (see PunchModel.predict).
 # A movement is rejected when "none" is the most likely class or reaches NONE_CUT.

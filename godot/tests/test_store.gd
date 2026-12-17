@@ -1,5 +1,6 @@
 extends SceneTree
-## Tests for store.gd, which saves the check-in settings and the session history.
+## Tests for store.gd, which saves the check-in settings, the session history and the best
+## scores.
 ##
 ## Run from the project root (the folder that holds README.md), where $G is the Godot 4
 ## program:
@@ -11,7 +12,8 @@ extends SceneTree
 ## "K of N tests passed", and the exit code is the number of failures (0 means all passed).
 ##
 ## The tests point Store.data_dir at a new temporary folder inside user:// and remove it at
-## the end, so they never read or change a real player's settings or sessions.
+## the end, so they never read or change a real player's settings, sessions or best
+## scores.
 
 const Store := preload("res://store.gd")
 const Pages := preload("res://pages.gd")
@@ -39,6 +41,15 @@ func _init() -> void:
 	check("delete_sessions removes the file", test_delete())
 	check("dates and paths have the agreed format", test_dates_and_path())
 	check("history lines read a saved session back", test_history_lines())
+	check("no best scores when there is no file", test_no_bests())
+	check("a best score is saved and read back", test_best_round_trip())
+	check("only a higher score replaces the best", test_best_only_improves())
+	check("each pad level has its own best", test_pad_levels())
+	check("hands and techniques ignore the level", test_level_ignored())
+	check("free play and a score of 0 are never saved", test_never_saved())
+	check("a corrupt bests file gives 0 and can be written over", test_corrupt_bests())
+	check("delete_bests removes the file", test_delete_bests())
+	check("saving a best leaves settings and sessions alone", test_bests_leave_other_files())
 	clean_up()
 	Store.data_dir = "user://"
 	if failures == 0:
@@ -72,6 +83,7 @@ func remove_file(file_name: String) -> void:
 func clean_up() -> void:
 	remove_file("settings.json")
 	remove_file("sessions.jsonl")
+	remove_file("bests.json")
 	DirAccess.remove_absolute(tmp_dir)
 	check("the temporary folder is removed", "" if not DirAccess.dir_exists_absolute(tmp_dir) else "still there: %s" % tmp_dir)
 
@@ -213,3 +225,131 @@ func test_history_lines() -> String:
 		"8 Dec 10:00   Standard session, played freely instead",
 	]
 	return "" if lines == expected else "got %s" % str(lines)
+
+
+func test_no_bests() -> String:
+	remove_file("bests.json")
+	for mode_key: String in ["hands", "techniques", "pads", "free"]:
+		for level: int in range(3):
+			var score: int = Store.best(mode_key, level)
+			if score != 0:
+				return "%s level %d gave %d" % [mode_key, level, score]
+	# Asking for a best must not create the file.
+	return "" if not FileAccess.file_exists(tmp_dir + "bests.json") else "reading made a file"
+
+
+func test_best_round_trip() -> String:
+	remove_file("bests.json")
+	if not Store.record_best("hands", 0, 34):
+		return "the first score was not a new best"
+	if not Store.record_best("techniques", 0, 52):
+		return "the first techniques score was not a new best"
+	if Store.best("hands", 0) != 34 or Store.best("techniques", 0) != 52:
+		return "got hands %d, techniques %d" % [Store.best("hands", 0), Store.best("techniques", 0)]
+	# The value must come back as an int even though JSON numbers are read as floats.
+	var score: Variant = Store.best("hands", 0)
+	return "" if typeof(score) == TYPE_INT else "best has type %s" % type_string(typeof(score))
+
+
+func test_best_only_improves() -> String:
+	remove_file("bests.json")
+	Store.record_best("hands", 0, 40)
+	if Store.record_best("hands", 0, 39):
+		return "a lower score was reported as a new best"
+	if Store.record_best("hands", 0, 40):
+		return "an equal score was reported as a new best"
+	if Store.best("hands", 0) != 40:
+		return "the best changed to %d" % Store.best("hands", 0)
+	if not Store.record_best("hands", 0, 41):
+		return "a higher score was not reported as a new best"
+	return "" if Store.best("hands", 0) == 41 else "got %d, expected 41" % Store.best("hands", 0)
+
+
+func test_pad_levels() -> String:
+	remove_file("bests.json")
+	Store.record_best("pads", 0, 60)
+	Store.record_best("pads", 1, 110)
+	if Store.best("pads", 0) != 60 or Store.best("pads", 1) != 110:
+		return "got level 0: %d, level 1: %d" % [Store.best("pads", 0), Store.best("pads", 1)]
+	if Store.best("pads", 2) != 0:
+		return "level 2 gave %d with nothing saved" % Store.best("pads", 2)
+	# 70 is lower than the level 1 best but is still a new best for level 2.
+	if not Store.record_best("pads", 2, 70):
+		return "a first score on level 2 was not a new best"
+	return "" if Store.best("pads", 1) == 110 else "level 1 changed to %d" % Store.best("pads", 1)
+
+
+func test_level_ignored() -> String:
+	remove_file("bests.json")
+	Store.record_best("hands", 2, 30)
+	Store.record_best("techniques", 1, 45)
+	for level: int in range(3):
+		if Store.best("hands", level) != 30:
+			return "hands level %d gave %d" % [level, Store.best("hands", level)]
+		if Store.best("techniques", level) != 45:
+			return "techniques level %d gave %d" % [level, Store.best("techniques", level)]
+	# The same score on another level is the same entry, so it is not a new best.
+	return "" if not Store.record_best("hands", 0, 30) else "hands kept a best for each level"
+
+
+func test_never_saved() -> String:
+	remove_file("bests.json")
+	if Store.record_best("free", 0, 99):
+		return "a free play score was saved"
+	if Store.record_best("hands", 0, 0):
+		return "a score of 0 was saved"
+	if Store.record_best("pads", 1, -5):
+		return "a score below 0 was saved"
+	if FileAccess.file_exists(tmp_dir + "bests.json"):
+		return "a file was written"
+	# A "free" entry typed into the file by hand must still read as 0.
+	write_raw("bests.json", "{\"free\": 99, \"hands\": 12}")
+	if Store.best("free", 0) != 0:
+		return "free gave %d" % Store.best("free", 0)
+	return "" if Store.best("hands", 0) == 12 else "hands gave %d" % Store.best("hands", 0)
+
+
+func test_corrupt_bests() -> String:
+	for text: String in ["{\"hands\": 3", "not json at all", "", "[1, 2, 3]", "{\"hands\": \"lots\", \"pads_1\": null}"]:
+		write_raw("bests.json", text)
+		if Store.best("hands", 0) != 0 or Store.best("pads", 1) != 0:
+			return "[%s] gave hands %d, pads %d" % [text, Store.best("hands", 0), Store.best("pads", 1)]
+		if not Store.record_best("hands", 0, 7):
+			return "[%s] could not be written over" % text
+		if Store.best("hands", 0) != 7:
+			return "[%s] gave %d after saving 7" % [text, Store.best("hands", 0)]
+	# A bad value next to a good one must not lose the good one.
+	write_raw("bests.json", "{\"hands\": \"lots\", \"techniques\": 52}")
+	return "" if Store.best("techniques", 0) == 52 else "a good value next to a bad one was lost"
+
+
+func test_delete_bests() -> String:
+	Store.record_best("hands", 0, 34)
+	Store.record_best("pads", 2, 80)
+	Store.delete_bests()
+	if FileAccess.file_exists(tmp_dir + "bests.json"):
+		return "the file is still there"
+	if Store.best("hands", 0) != 0 or Store.best("pads", 2) != 0:
+		return "bests came back after deleting"
+	# Deleting when there is nothing to delete must not be an error.
+	Store.delete_bests()
+	return ""
+
+
+func test_bests_leave_other_files() -> String:
+	remove_file("sessions.jsonl")
+	Store.save_settings({"version": 1, "planner": {"opted_in": true, "notice_date": "2026-12-07"}})
+	Store.append_session({"id": "a", "score": 312})
+	var settings_before: String = FileAccess.get_file_as_string(tmp_dir + "settings.json")
+	var sessions_before: String = FileAccess.get_file_as_string(tmp_dir + "sessions.jsonl")
+	Store.record_best("hands", 0, 34)
+	Store.record_best("pads", 1, 110)
+	Store.delete_bests()
+	if FileAccess.get_file_as_string(tmp_dir + "settings.json") != settings_before:
+		return "settings.json changed"
+	if FileAccess.get_file_as_string(tmp_dir + "sessions.jsonl") != sessions_before:
+		return "sessions.jsonl changed"
+	# And the other way round: deleting the sessions must not delete the bests.
+	Store.record_best("hands", 0, 34)
+	Store.delete_sessions()
+	return "" if Store.best("hands", 0) == 34 else "deleting sessions removed the bests"
