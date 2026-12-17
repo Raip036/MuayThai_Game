@@ -128,17 +128,14 @@ func _key_hints() -> void:
 	# Check-in pages and sessions write their own keys on the page.
 	if game.state == game.State.PAGE or session.active():
 		return
-	# With extra punches on, their keys are added if the line still fits: first named in
-	# full, then in a shorter form, then left out. The line is longest in Pads.
-	var hints := ""
-	for extra: String in game.Punches.key_hints(game.extra_punches):
-		hints = "Space reset" if free else "Space start"
-		hints += "     Tab mode     M menu     C check-in     Q W jab cross     A S hooks     Z X uppercuts" + extra
-		if game.mode == game.Mode.PADS:
-			hints = "Difficulty: %s (1 2 3)     %s     Left Right slip" % [drill.level_name().to_lower(), hints]
-		hints += "     F full screen     Esc quit"
-		if _width(hints) <= SCREEN.x - 2.0 * MARGIN:
-			break
+	# Only the keys that work the game are named. The keys that throw test punches still
+	# work (they are listed in the README) but are for testing without a camera, so they
+	# are not shown to the player.
+	var hints := "Space reset" if free else "Space start"
+	hints += "     Tab mode     M menu     C check-in"
+	if game.mode == game.Mode.PADS:
+		hints = "Difficulty: %s (1 2 3)     %s" % [drill.level_name().to_lower(), hints]
+	hints += "     F full screen     Esc quit"
 	draw_string(font, Vector2(0, 700), hints, HORIZONTAL_ALIGNMENT_CENTER, SCREEN.x, SMALL, MUTED)
 
 

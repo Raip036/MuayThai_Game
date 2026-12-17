@@ -121,11 +121,19 @@ func _level_row() -> String:
 
 func _hints() -> String:
 	for i in Menu.CARDS.size():
-		var hints: String = Menu.hint_text(i)
-		if hints.contains("level") != Menu.has_levels(i):
-			return "wrong for %s: %s" % [Menu.mode_key(i), hints]
-		for word: String in ["Left Right", "Enter or Space start", "C check-in", "F full screen", "Esc quit"]:
-			if not hints.contains(word):
+		var rows: Array = Menu.hint_rows(i)
+		if rows.size() != 2:
+			return "%s has %d rows of keys, not 2" % [Menu.mode_key(i), rows.size()]
+		var words := ""
+		for row: Array in rows:
+			for pair: Array in row:
+				if pair.size() != 2 or pair[0] == "" or pair[1] == "":
+					return "%s has a key with nothing after it: %s" % [Menu.mode_key(i), str(pair)]
+				words += "%s %s; " % [pair[0], pair[1]]
+		if words.contains("level") != Menu.has_levels(i):
+			return "wrong for %s: %s" % [Menu.mode_key(i), words]
+		for word: String in ["Left  Right choose", "Enter start", "C check-in", "F full screen", "Esc quit"]:
+			if not words.contains(word):
 				return "%s is missing '%s'" % [Menu.mode_key(i), word]
 	return ""
 
