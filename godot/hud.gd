@@ -43,8 +43,8 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
-	# The menu (menu.gd) writes the whole screen itself.
-	if game.state == game.State.MENU:
+	# The menu (menu.gd) and the position screen (setup.gd) write the screen themselves.
+	if game.state == game.State.MENU or game.state == game.State.SETUP:
 		return
 	_top_line()
 	_key_hints()

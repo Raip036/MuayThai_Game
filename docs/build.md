@@ -6,7 +6,7 @@ How to package the game and the tracker so that a tester opens one thing and nee
 
 - **Proven on Linux only** (15 December 2026): the tracker was built with PyInstaller from `tracker/tracker.spec`, the game was exported with the Linux preset, the exported game started the packaged tracker, connected to it, and stopped it on quit. The packaged tracker found its models, named a punch from a test video and wrote its log to `~/MuayThaiSim/logs`.
 - **The Mac and Windows builds have not been made or tested.** The steps below are the same route with each platform's own tools. Expect to fix something the first time.
-- **Mac: Apple Silicon only.** MediaPipe 0.10.32 has no package for Intel Macs (it is published for Apple Silicon Macs, 64-bit Windows and 64-bit Linux), so the tracker cannot be built for them.
+- **Mac: Apple Silicon only.** MediaPipe 1.2.3 has no package for Intel Macs (it is published for Apple Silicon Macs, 64-bit Windows and 64-bit Linux), so the tracker cannot be built for them.
 - The apps are not signed with a paid developer certificate, so both systems warn the tester the first time (see "What testers see").
 
 ## How the pieces fit
@@ -20,6 +20,8 @@ tracker/   (made by PyInstaller: dist/tracker)
 ```
 
 `godot/tracker_launcher.gd` runs only in an exported game, never from the editor. If it finds no tracker it prints one line and the game works as before with a tracker you start yourself. `tracker/paths.py` is what lets the packaged tracker find `models/` and `training/` inside the bundle.
+
+Build with the same MediaPipe you record and test with. `requirements.txt` pins it for that reason: the first Mac build (17 December 2026) was made with 0.10.32 while the punches had been recorded on 1.2.3, and the packaged tracker took 31 ms a frame against 14 ms from source and named fewer punches. The session logs show both numbers (`fps` and `model_ms`), so compare a packaged run with a source run after every build.
 
 The packaged tracker carries the punch model that was in `tracker/training/` when it was built. Run `python train.py` before building, and build again after recording new punches.
 

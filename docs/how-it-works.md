@@ -401,7 +401,7 @@ With a trained model the answer to a misnamed punch is more examples or a better
 | `tracker/tests/test_benchmark.py` | 9 checks of the recorder, replay, scoring, the fair split and the early hit, using a simulated person. |
 | `tracker/tests/test_extra_punches.py` | 14 checks of the extra punches: picking them out of a repetition, training with and without them, the cut-offs, the session plan, scoring, and the info message. Simulated person. |
 | `tracker/tests/run_all.py` | Runs the four tracker test files. |
-| `tracker/requirements.txt` | Python packages needed. MediaPipe is pinned to 0.10.32. |
+| `tracker/requirements.txt` | Python packages needed. MediaPipe is pinned to 1.2.3 and OpenCV to 5.1.0.95. |
 | `tracker/models/pose_landmarker_*.task` | MediaPipe body models. `full` and `lite` are included. `heavy` is downloaded when wanted. |
 | `tracker/models/hand_landmarker.task` | MediaPipe hand model, included. |
 | `tracker/logs/` | Created when the tracker runs. One CSV for each session with every fast movement, whether it had an early hit, and the frame rate and body model time when it happened. |

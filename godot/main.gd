@@ -34,8 +34,9 @@ enum Mode { FREE, HANDS, TECHNIQUES, PADS }
 # PAGE was added for the training check-in: the right half shows a page of text (a
 # check-in page, or the get ready, rest and done pages of a session) and no round is in
 # play. MENU was added after it for the menu of cards (menu.gd), which covers the whole
-# screen. New states go at the end so the older ones keep their numbers.
-enum State { READY, PLAYING, FINISHED, PAGE, MENU }
+# screen, and SETUP for the "Get in position" screen (setup.gd) that comes before it.
+# New states go at the end so the older ones keep their numbers.
+enum State { READY, PLAYING, FINISHED, PAGE, MENU, SETUP }
 
 ## Sent when a round ends, with the same numbers as the ROUND RESULT line. session.gd
 ## listens to it to add up a planned session.
@@ -112,6 +113,7 @@ var font := SystemFont.new()
 @onready var pages: Node = $Pages
 @onready var session: Node = $Session
 @onready var menu: Node2D = $Menu
+@onready var setup: Node2D = $Setup
 
 
 func _init() -> void:
@@ -140,6 +142,11 @@ func _ready() -> void:
 		if mode != Mode.FREE:
 			menu.choose_mode(MODE_KEYS[mode])
 		open_menu()
+		# A normal start goes through "Get in position" first. The test argument --menu
+		# goes straight to the menu, and --setup asks for the position screen by name.
+		var args := OS.get_cmdline_user_args()
+		if "--setup" in args or not "--menu" in args:
+			open_setup()
 	elif "--autostart" in OS.get_cmdline_user_args() and mode != Mode.FREE:
 		_start_round()
 	_checkin_arguments()
@@ -252,6 +259,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if pages.showing:
 		pages.key_pressed(key)
 		return
+	if state == State.SETUP:
+		if key == KEY_F:
+			_toggle_full_screen()
+		elif key == KEY_ESCAPE:
+			get_tree().quit()
+		else:
+			setup.key_pressed(key)
+		return
 	if state == State.MENU:
 		# The menu takes every key, so the punch keys and Tab do nothing there.
 		if key == KEY_F:
@@ -341,9 +356,9 @@ func _show_message(text: String, colour: Color, seconds := 0.8) -> void:
 ## see and hear when a punch connects happens here, so it feels immediate. The name of the
 ## punch arrives a few frames later in _on_strike, which does the scoring.
 func _on_hit(info: Dictionary) -> void:
-	# A page of text is showing (check-in, or a rest in a session), or the menu: punches
-	# do nothing.
-	if state == State.PAGE or state == State.MENU:
+	# A page of text is showing (check-in, or a rest in a session), or the menu, or the
+	# position screen: punches do nothing.
+	if state == State.PAGE or state == State.MENU or state == State.SETUP:
 		return
 	var intensity := float(info["intensity"])
 	if mode == Mode.PADS:
@@ -358,7 +373,7 @@ func _on_hit(info: Dictionary) -> void:
 
 
 func _on_strike(info: Dictionary) -> void:
-	if state == State.PAGE or state == State.MENU:
+	if state == State.PAGE or state == State.MENU or state == State.SETUP:
 		return
 	var technique: String = info["technique"]
 	var intensity := float(info["intensity"])
@@ -448,11 +463,23 @@ func _set_mode(new_mode: Mode) -> void:
 ## The menu covers the whole screen, so while it is showing the skeleton is hidden too.
 func _show_opponent() -> void:
 	var in_menu := state == State.MENU
-	var text_there := state == State.FINISHED or state == State.PAGE
+	# The position screen keeps the skeleton and writes on the right half itself.
+	var in_setup := state == State.SETUP
+	var text_there := state == State.FINISHED or state == State.PAGE or in_setup
 	bag.visible = mode != Mode.PADS and not text_there and not in_menu
 	trainer.visible = mode == Mode.PADS and not text_there and not in_menu
 	skeleton.visible = not in_menu
 	menu.visible = in_menu
+	setup.visible = in_setup
+
+
+## Shows the "Get in position" screen. It opens the menu itself when the player is in the
+## picture, or when Enter is pressed.
+func open_setup() -> void:
+	open_menu()
+	state = State.SETUP
+	setup.begin()
+	_show_opponent()
 
 
 ## Shows the menu of cards. Whatever was on screen (a ready screen, a result, free play)

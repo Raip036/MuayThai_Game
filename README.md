@@ -32,7 +32,7 @@ cd tracker
 pip install -r requirements.txt
 ```
 
-MediaPipe is pinned to 0.10.32 in `requirements.txt`, the version everything here was run with. The body and hand models are already in `tracker/models/`, and a trained punch model is in `tracker/training/`.
+MediaPipe is pinned to 1.2.3 and OpenCV to 5.1.0.95 in `requirements.txt`, the versions the punches were recorded with. A different MediaPipe places the body points slightly differently and can run at a different speed, so the trained punch model works best with the version it was recorded on. The body and hand models are already in `tracker/models/`, and a trained punch model is in `tracker/training/`.
 
 ## Run
 
@@ -50,7 +50,7 @@ No camera? Run `python fake_sender.py --auto` instead of the tracker (add `--ext
 
 ## Keys
 
-The game opens on a menu of four cards: Hands, Techniques, Pads and Free bag. A card shows your best score once you have one (Pads keeps one for each level, Free bag has none). After you press Enter there is a 5 second count before the round starts; Space skips it.
+The game opens on a menu of four cards: Hands, Techniques, Pads and Free bag. The game opens on a "Get in position" screen. It ticks off when the tracker is connected and your head, hips and hands are in the picture, gives you a few seconds to move your hands, then opens the menu. Enter skips it, and P in the menu brings it back. A card shows your best score once you have one (Pads keeps one for each level, Free bag has none). After you press Enter there is a 5 second count before the round starts; Space skips it.
 
 | Key in the menu | Does |
 | --- | --- |

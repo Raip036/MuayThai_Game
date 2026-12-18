@@ -86,6 +86,8 @@ rm -rf build dist
 [ -x dist/tracker/tracker ] || stop "PyInstaller did not make tracker/dist/tracker/tracker."
 ./dist/tracker/tracker --help >/dev/null || stop "the packed tracker does not start. Run tracker/dist/tracker/tracker --help to see why."
 echo "Tracker packed: $(du -sh dist/tracker | cut -f1)"
+# These should match what  pip list  shows where you normally run  python tracker.py.
+"$VENV/bin/python" -c "import mediapipe, cv2, numpy; print('Packed with MediaPipe', mediapipe.__version__, 'OpenCV', cv2.__version__, 'NumPy', numpy.__version__)"
 
 # ---- 2. Export the game from Godot ----
 

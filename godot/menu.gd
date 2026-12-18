@@ -113,7 +113,7 @@ static func hint_rows(card: int) -> Array:
 	if has_levels(card):
 		main_row.append(["Up  Down", "change level"])
 	main_row.append(["Enter", "start"])
-	return [main_row, [["C", "check-in"], ["F", "full screen"], ["Esc", "quit"]]]
+	return [main_row, [["C", "check-in"], ["P", "position check"], ["F", "full screen"], ["Esc", "quit"]]]
 
 
 ## Where the four cards go when the given one is chosen. The chosen card is larger and
@@ -158,6 +158,8 @@ func key_pressed(key: int) -> void:
 			game.start_from_menu(mode_key(selected))
 		KEY_C:
 			pages.open_checkin()
+		KEY_P:
+			game.open_setup()
 
 
 func _set_level(level: int) -> void:

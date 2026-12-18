@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://main.gd" id="1_main"]
 [ext_resource type="Script" path="res://skeleton.gd" id="2_skel"]
@@ -11,6 +11,7 @@
 [ext_resource type="Script" path="res://pages.gd" id="8_pages"]
 [ext_resource type="Script" path="res://session.gd" id="9_session"]
 [ext_resource type="Script" path="res://menu.gd" id="10_menu"]
+[ext_resource type="Script" path="res://setup.gd" id="11_setup"]
 
 [node name="Main" type="Node2D"]
 script = ExtResource("1_main")
@@ -44,6 +45,10 @@ script = ExtResource("9_session")
 [node name="Menu" type="Node2D" parent="."]
 visible = false
 script = ExtResource("10_menu")
+
+[node name="Setup" type="Node2D" parent="."]
+visible = false
+script = ExtResource("11_setup")
 
 [node name="Hud" type="Node2D" parent="."]
 script = ExtResource("4_hud")

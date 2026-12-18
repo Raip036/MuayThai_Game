@@ -9,6 +9,7 @@ punch names this tracker can send, so the game only asks for punches it can be g
 """
 
 import json
+import socket
 import threading
 import time
 
@@ -29,6 +30,24 @@ def info_message(techniques):
     return {"type": "info", "techniques": [name for name in ALL_TECHNIQUES if name in techniques]}
 
 
+def port_is_free(port, host="127.0.0.1"):
+    """True if nothing is listening on the port yet. The tracker asks this before it loads
+    its models or touches the camera, so that a second tracker stops at once and two of
+    them never share the camera.
+
+    It tries to open the port the same way the server below does, then lets go of it."""
+    try:
+        socket.create_server((host, port)).close()
+    except OSError:
+        return False
+    return True
+
+
+def port_taken_message(port):
+    return (f"Another tracker is already running on port {port}, so this one is stopping.\n"
+            "Close the other tracker (or fake_sender) and try again, or give this one a different --port.")
+
+
 class EventServer:
     def __init__(self, port=8765, host="127.0.0.1", techniques=RULE_TECHNIQUES):
         """techniques: the punch names this tracker can produce, sent to each game as it connects."""
@@ -36,12 +55,14 @@ class EventServer:
         self._clients = set()
         self._lock = threading.Lock()
         try:
-            self._server = serve(self._handler, host, port)
+            # close_timeout: when the tracker stops it says goodbye to the game and waits
+            # for the reply. A game that has frozen never replies, so wait one second, not
+            # the usual ten, or the tracker would hang about after it was told to stop.
+            self._server = serve(self._handler, host, port, close_timeout=1)
         except OSError as error:
-            raise SystemExit(
-                f"Could not open port {port} ({error}).\n"
-                "Another tracker or fake_sender is probably still running. Close it and try again."
-            )
+            # The tracker checks the port first (port_is_free), so this is only reached if
+            # something took the port in the moments since.
+            raise SystemExit(f"Could not open port {port} ({error}).\n" + port_taken_message(port))
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     def _handler(self, websocket):
@@ -111,4 +132,5 @@ class EventServer:
         self.send({"type": "pose", "player_id": player_id, "aspect": round(float(aspect), 4), "points": points})
 
     def close(self):
+        """Stops listening and says goodbye to a connected game (see close_timeout above)."""
         self._server.shutdown()

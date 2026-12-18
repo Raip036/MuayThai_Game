@@ -190,11 +190,19 @@ func _bone(a: Vector2, b: Vector2, colour: Color, width: float) -> void:
 	draw_circle(b, width / 2.0, colour)
 
 
+## What to do when no tracker is connected. The app given to testers starts the tracker
+## itself (tracker_launcher.gd), so there it is only a matter of waiting.
+func _no_tracker_hint() -> String:
+	if OS.has_feature("editor"):
+		return "Run  python tracker.py  in the tracker folder"
+	return "Starting the camera. This can take 20 seconds."
+
+
 func _draw() -> void:
 	var stale := Time.get_ticks_msec() / 1000.0 - last_pose_time > 1.0
 	if shown.size() < 33 or stale:
 		var title := "Waiting for the tracker" if not PoseReceiver.connected else "No body found"
-		var hint := "Run  python tracker.py  in the tracker folder" if not PoseReceiver.connected else "Step back until your head and hips are in the camera picture"
+		var hint := _no_tracker_hint() if not PoseReceiver.connected else "Step back until your head and hips are in the camera picture"
 		draw_string(font, Vector2(0, panel_size.y / 2 - 8), title, HORIZONTAL_ALIGNMENT_CENTER, panel_size.x, 22, BODY)
 		draw_string(font, Vector2(0, panel_size.y / 2 + 20), hint, HORIZONTAL_ALIGNMENT_CENTER, panel_size.x, 15, MUTED)
 		return
